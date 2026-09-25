@@ -122,9 +122,23 @@ class TraceSealSystem:
         self.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
         with open(os.path.join(self.users_dir, f"{rid}.json"), "w") as f:
             json.dump({"sk": b64(sk), "dk": b64(dk), "pk": b64(pk), "ek": b64(ek)}, f)
-        self.ledger.append("enroll", {"rid": rid, "pk_sha": hashlib.sha256(pk).hexdigest()[:16]})
+        # Rotating keys invalidates this recipient's existing wraps: every
+        # prior distribute used the OLD ek, so decaps with the new dk would
+        # unwrap garbage and die in AES-GCM (500 MAC error). Drop the stale
+        # wraps (and the legacy bare-rid escrow pointer) so decrypt fails
+        # cleanly with "not distributed" until the doc is redistributed.
+        dropped = 0
+        for doc_id, meta in self.documents.items():
+            if rid in meta.get("wrapped", {}):
+                del meta["wrapped"][rid]
+                dropped += 1
+        self.authority.escrow.pop(rid, None)
+        self.ledger.append("enroll", {"rid": rid, "pk_sha": hashlib.sha256(pk).hexdigest()[:16],
+                                      "rekey": dropped > 0, "stale_wraps_dropped": dropped})
         self._save_state()
-        return {"rid": rid, "status": "enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated)"}
+        note = (f" (re-keyed: {dropped} stale wrap(s) dropped — redistribute to {rid})"
+                if dropped else "")
+        return {"rid": rid, "status": f"enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated){note}"}
 
     # ------------------------------------------------------------ R4/R7: publish + distribute
     def upload_document(self, name: str, pdf_bytes: bytes) -> dict:

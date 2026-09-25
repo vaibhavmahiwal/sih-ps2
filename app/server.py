@@ -92,6 +92,18 @@ def api_decrypt(req: DecryptReq):
         raise HTTPException(404, f"not distributed / unknown: {e}")
     except RuntimeError as e:
         raise HTTPException(409, str(e))
+    except ValueError as e:
+        # AES-GCM MAC failure = DEK unwrap produced garbage: the recipient's
+        # keys were rotated after distribution (or the .ct was tampered with).
+        # Never a 500 — tell the operator to redistribute and retry.
+        raise HTTPException(409, f"decrypt failed ({e}). Keys rotated after distribution? "
+                                 f"Click Distribute → {req.rid.strip().upper()} again, then Decrypt.")
+
+
+@app.get("/health")
+@app.get("/api/health")
+def api_health():
+    return {"ok": True, "service": "traceseal", "ledger": SYSTEM.ledger.status()}
 
 
 @app.post("/api/leak")
