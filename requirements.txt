@@ -1,0 +1,10 @@
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+pydantic>=2.6
+dilithium-py==1.4.0
+kyber-py==1.2.0
+pycryptodome>=3.20
+PyMuPDF>=1.24
+numpy>=1.26
+Pillow>=10.3

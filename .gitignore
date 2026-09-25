@@ -1,0 +1,9 @@
+# runtime state
+storage/
+*.pyc
+__pycache__/
+.venv/
+venv/
+.DS_Store
+/tmp/
+*.log

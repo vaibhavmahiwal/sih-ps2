@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>TraceSeal — Post-Quantum Leak Attribution</title>
+<style>
+  :root{
+    --bg:#0a0f1c; --bg2:#0e1526; --panel:#121a2e; --panel2:#17203a;
+    --line:#22304f; --ink:#e8eefc; --mut:#8fa3c8; --dim:#5c6f94;
+    --cyan:#3fd0ff; --green:#2fe6a0; --red:#ff5d7a; --amber:#ffc24b; --violet:#9d7bff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
+       color:var(--ink);font:14px/1.5 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
+         background:linear-gradient(180deg,#0d1428,#0a0f1c);position:sticky;top:0;z-index:10}
+  header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+         background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
+  header h1{font-size:15px;letter-spacing:.16em;color:var(--ink)}
+  header h1 b{color:var(--cyan);font-weight:600}
+  header .sub{color:var(--dim);font-size:10.5px;letter-spacing:.08em}
+  .pill{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:11px;color:var(--mut)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+  .dot.red{background:var(--red);box-shadow:0 0 8px var(--red)}
+  main{max-width:1440px;margin:0 auto;padding:18px 22px 60px}
+  .grid{display:grid;grid-template-columns:340px 1fr 340px;gap:14px}
+  @media(max-width:1100px){.grid{grid-template-columns:1fr}}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+        border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+  .card h2{font-size:11px;letter-spacing:.18em;color:var(--mut);text-transform:uppercase;
+           margin-bottom:10px;display:flex;align-items:center;gap:8px}
+  .card h2 .n{background:#1d2a4a;color:var(--cyan);border-radius:6px;padding:1px 7px;font-size:10px}
+  button{background:#16223f;color:var(--ink);border:1px solid #2c3e6b;border-radius:9px;
+         padding:8px 12px;font:inherit;font-size:12px;cursor:pointer;transition:.15s}
+  button:hover{border-color:var(--cyan);color:var(--cyan);transform:translateY(-1px)}
+  button.primary{background:linear-gradient(135deg,#0e4d66,#0a3450);border-color:#16657f}
+  button.primary:hover{border-color:var(--cyan)}
+  button.danger{background:#3a1220;border-color:#7c2740}
+  button.danger:hover{border-color:var(--red);color:var(--red)}
+  button:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
+         padding:8px 10px;font:inherit;font-size:12px;width:100%}
+  input:focus,select:focus{outline:none;border-color:var(--cyan)}
+  .row{display:flex;gap:8px;margin-top:8px}
+  .row > *{flex:1}
+  .kv{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;color:var(--mut)}
+  .kv b{color:var(--ink);font-weight:500;text-align:right;word-break:break-all}
+  .kv b.ok{color:var(--green)} .kv b.bad{color:var(--red)} .kv b.warn{color:var(--amber)}
+  .nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+  .node{border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;background:#0d1426}
+  .node .nid{font-size:10px;color:var(--dim);letter-spacing:.1em}
+  .node .nrows{font-size:18px;color:var(--cyan)}
+  .node.bad{border-color:#7c2740}
+  .node.bad .nrows{color:var(--red)}
+  .feed{max-height:420px;overflow:auto;font-size:11.5px}
+  .feed .ev{padding:7px 9px;border-bottom:1px dashed #1d2a48;display:flex;gap:8px;align-items:baseline}
+  .feed .ev .seq{color:var(--dim);min-width:34px}
+  .feed .ev .ty{min-width:104px}
+  .ty.attest{color:var(--cyan)} .ty.publish{color:var(--violet)} .ty.enroll{color:var(--green)}
+  .ty.distribute{color:var(--amber)} .ty.escrow_audit{color:var(--red)}
+  .ty.trace{color:#ff9d6b} .ty.station_receipt{color:#6bd2ff}
+  .verdict{border-radius:12px;padding:16px;text-align:center;margin:10px 0;border:1px solid}
+  .verdict.attr{border-color:#1f6f52;background:linear-gradient(180deg,#0b2b20,#0a1f1a)}
+  .verdict.unattr{border-color:#6b5a1f;background:linear-gradient(180deg,#2b250b,#1f1c0a)}
+  .verdict .big{font-size:21px;letter-spacing:.1em;font-weight:700}
+  .verdict.attr .big{color:var(--green)} .verdict.unattr .big{color:var(--amber)}
+  .verdict .small{color:var(--mut);font-size:11.5px;margin-top:6px}
+  .meter{height:8px;border-radius:6px;background:#0b1224;border:1px solid #22304f;overflow:hidden;margin:10px 0 4px}
+  .meter i{display:block;height:100%;background:linear-gradient(90deg,#2fe6a0,#3fd0ff);transition:width .6s}
+  .meter.hot i{background:linear-gradient(90deg,#ffc24b,#ff5d7a)}
+  .tscale{display:flex;justify-content:space-between;font-size:9.5px;color:var(--dim)}
+  table{width:100%;border-collapse:collapse;font-size:11px}
+  th{color:var(--dim);text-align:left;font-weight:500;padding:4px 6px;border-bottom:1px solid var(--line);letter-spacing:.08em}
+  td{padding:4px 6px;border-bottom:1px dashed #1a2742;color:var(--mut)}
+  td b{color:var(--ink);font-weight:500}
+  .rank{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;margin-top:4px;background:#0d1426;border:1px solid #1c2946}
+  .rank.top{border-color:#1f6f52;background:#0b2019}
+  .rank .who{min-width:110px;color:var(--ink)}
+  .rank .z{margin-left:auto;color:var(--cyan)}
+  .log{background:#080d1a;border:1px solid var(--line);border-radius:10px;padding:10px;height:190px;
+       overflow:auto;font-size:11px;color:#9fb4da}
+  .log div{padding:1px 0}
+  .log .t{color:var(--dim)} .log .g{color:var(--green)} .log .r{color:var(--red)} .log .c{color:var(--cyan)}
+  .hint{color:var(--dim);font-size:10.5px;margin-top:8px;line-height:1.5}
+  iframe{width:100%;height:420px;border:1px solid var(--line);border-radius:10px;background:#fff}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media(max-width:900px){.split{grid-template-columns:1fr}}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .flash{animation:fl .5s} @keyframes fl{0%{background:#1d2a4a}100%{background:transparent}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">⛨</div>
+  <div>
+    <h1>TRACE<b>SEAL</b> · Command Center</h1>
+    <div class="sub">SIH 2026 · SIH26237 · MoD — post-quantum leak attribution · v3.1</div>
+  </div>
+  <div class="pill"><span class="dot" id="netdot"></span><span id="netlabel">3-node ledger · live</span></div>
+</header>
+
+<main>
+<div class="grid">
+  <!-- ================= LEFT: pipeline ================= -->
+  <div>
+    <div class="card">
+      <h2><span class="n">1</span> Authority · Enroll & Publish</h2>
+      <div class="row"><input id="rid" placeholder="recipient id (e.g. B)" value="B"/></div>
+      <div class="row">
+        <button class="primary" onclick="enroll()">Enroll (ML-DSA-65 + ML-KEM-768)</button>
+      </div>
+      <div class="row">
+        <label class="btns" style="flex:1">
+          <input type="file" id="pdffile" accept="application/pdf" style="display:none"/>
+          <button onclick="document.getElementById('pdffile').click()">Upload classified PDF…</button>
+          <button class="primary" onclick="loadDemoPdf()">Load demo brief</button>
+        </label>
+      </div>
+      <div class="hint">Real FIPS 203/204 keygen per recipient · AES-256-GCM content · one ciphertext for all.</div>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">2</span> Distribute (KEM wrap + 2-of-3 escrow)</h2>
+      <div id="distList" class="hint">publish a document first…</div>
+      <div class="row" id="distBtns"></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">3</span> Recipient Decrypt · Render Gate</h2>
+      <div class="row">
+        <select id="decDoc"></select><select id="decRid"></select>
+        <button class="primary" onclick="decrypt()">Decrypt + Watermark</button>
+      </div>
+      <div id="lastCopy" class="hint">no copies yet — every copy gets a fresh session watermark,
+        released ONLY after the ledger ACKs the signed attestation.</div>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">4</span> Leak Simulation</h2>
+      <div class="row">
+        <select id="copySel"></select>
+        <select id="attack">
+          <option value="jpeg30">JPEG-30 (re-compress)</option>
+          <option value="jpeg60">JPEG-60 (re-compress)</option>
+          <option value="screenshot">Screenshot proxy (0.55×)</option>
+          <option value="shift">Pixel shift (5,7)</option>
+          <option value="clean">Clean forward</option>
+        </select>
+      </div>
+      <div class="row"><button class="primary" onclick="leak()">Create leaked artifact</button></div>
+      <div class="hint">Leaks stay PDF-container — rendered back on the exact reference grid, like a real forwarded file.</div>
+    </div>
+  </div>
+
+  <!-- ================= CENTER: tracer + verdict ================= -->
+  <div>
+    <div class="card">
+      <h2><span class="n">5</span> Forensic Tracer — fair re-sync · T = 6σ</h2>
+      <div class="row">
+        <select id="leakSel"></select>
+        <button class="primary" onclick="trace()">RUN TRACE</button>
+      </div>
+      <div id="verdict" class="verdict unattr" style="display:none">
+        <div class="big" id="vBig">—</div>
+        <div class="small" id="vSmall"></div>
+        <div class="meter" id="vMeterWrap"><i id="vMeter" style="width:0%"></i></div>
+        <div class="tscale"><span>0σ</span><span>T = 6σ</span><span id="vZ2">—</span></div>
+      </div>
+      <div id="proof" class="hint"></div>
+      <div id="ranking"></div>
+    </div>
+
+    <div class="card">
+      <h2>Leaked artifacts</h2>
+      <div id="leakTable" class="hint">none yet</div>
+    </div>
+  </div>
+
+  <!-- ================= RIGHT: ledger + lab ================= -->
+  <div>
+    <div class="card">
+      <h2><span class="n">6</span> Ledger — 3-node quorum</h2>
+      <div class="nodes" id="nodes"></div>
+      <div class="kv"><span>chain + merkle verify</span><b id="verifyLine">…</b></div>
+      <div class="feed" id="feed"></div>
+      <div class="hint">append → quorum ack (≥2/3) → station time · checkpoints 2-of-3 signed · escrow access audited on-chain</div>
+    </div>
+
+    <div class="card">
+      <h2><span class="n">7</span> Evil-Admin Attack Lab</h2>
+      <div class="btns">
+        <button class="danger" onclick="tamper('delete')">Delete row</button>
+        <button class="danger" onclick="tamper('edit')">Edit payload</button>
+        <button class="danger" onclick="tamper('reorder')">Reorder rows</button>
+        <button class="danger" onclick="tamper('truncate')">Truncate tail</button>
+        <button class="danger" onclick="tamper('forged_checkpoint')">Forged checkpoint</button>
+        <button onclick="heal()">Quorum heal node0</button>
+      </div>
+      <div class="kv" style="margin-top:8px"><span>last attack result</span><b id="tamperOut">—</b></div>
+      <div class="hint">Watch the chain break at the exact row — then heal from the other two nodes.</div>
+    </div>
+
+    <div class="card">
+      <h2>Console</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+</div>
+</main>
+
+<script>
+let COPIES = [], LEAKS = [], DOCS = [];
+const $ = id => document.getElementById(id);
+function log(msg, cls=""){ const d=document.createElement("div"); if(cls)d.className=cls;
+  d.innerHTML=`<span class="t">[${new Date().toLocaleTimeString()}]</span> ${msg}`; $("log").prepend(d); }
+async function api(path, body, isForm){
+  const opt = isForm ? {method:"POST", body} : {method:"POST", headers:{"Content-Type":"application/json"},
+             body: body?JSON.stringify(body):undefined};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(()=>({error:"bad json"}));
+  if(!r.ok){ log(`✗ ${path}: ${j.error||r.status}`, "r"); throw j; }
+  return j;
+}
+async function refresh(){
+  const st = await fetch("/api/status").then(r=>r.json());
+  $("nodes").innerHTML = Object.entries(st.ledger).map(([k,v])=>
+    `<div class="node ${v.online&&st.verify[k]?.ok?'':'bad'}"><div class="nid">${k.toUpperCase()}</div>
+     <div class="nrows">${v.rows}</div><div class="nid">${v.checkpoints} ckpt</div></div>`).join("");
+  const allok = Object.entries(st.verify).filter(([k])=>k.startsWith("node")).every(([,v])=>v.ok===true);
+  $("verifyLine").textContent = allok ? "ALL NODES OK" : "DIVERGENCE / TAMPER";
+  $("verifyLine").className = allok ? "ok" : "bad";
+  $("netdot").className = "dot"+(allok?"":" red");
+  $("netlabel").textContent = allok? "3-node ledger · quorum OK" : "ledger tampered — heal!";
+  const rows = await fetch("/api/rows?limit=40").then(r=>r.json());
+  $("feed").innerHTML = rows.rows.map(r=>
+    `<div class="ev"><span class="seq">#${r.seq}</span><span class="ty ${r.type}">${r.type}</span>
+     <span style="color:var(--dim)">${new Date(r.ts*1000).toLocaleTimeString()}</span></div>`).join("");
+  DOCS = Object.entries(st.documents?{}:{}); // docs come from below
+  await refreshDocs(st);
+}
+async function refreshDocs(st){
+  // derive docs + recipients from the server status payload
+  const docs = st.doc_list || [];
+  $("decDoc").innerHTML = docs.map(d=>`<option value="${d.doc_id}">${d.doc_id} · ${d.name}</option>`).join("") || "<option value=''>—</option>";
+  $("distList").innerHTML = docs.length? "" : "publish a document first…";
+  $("distBtns").innerHTML = "";
+  docs.forEach(d=>{
+    const div=document.createElement("div"); div.className="hint"; div.style.marginTop="6px";
+    div.innerHTML=`<b style="color:var(--ink)">${d.doc_id}</b> <span style="color:var(--dim)">${d.doc_hash}</span>
+      — wrapped: ${d.wrapped.join(",")||"none"}`;
+    $("distList").appendChild(div);
+    const row=document.createElement("div"); row.className="row";
+    (st.enrolled||[]).filter(r=>!d.wrapped.includes(r)).forEach(rid=>{
+      const b=document.createElement("button"); b.textContent=`Distribute → ${rid}`;
+      b.onclick=()=>api("/api/distribute",{doc_id:d.doc_id,rid}).then(x=>{log(`✓ KEM wrap + escrow for ${rid}`, "g");refresh()});
+      row.appendChild(b);
+    });
+    $("distBtns").appendChild(row);
+  });
+  $("decRid").innerHTML = (st.enrolled||[]).map(r=>`<option>${r}</option>`).join("");
+  $("copySel").innerHTML = COPIES.map(c=>`<option value="${c.file}">${c.label}</option>`).join("");
+  $("leakSel").innerHTML = LEAKS.map(l=>`<option value="${l.name}">${l.name}</option>`).join("") || "<option value=''>—</option>";
+  $("leakTable").innerHTML = LEAKS.length? `<table><tr><th>artifact</th><th></th></tr>`+
+    LEAKS.map((l,i)=>`<tr><td><b>${l.name}</b></td><td><button onclick="viewLeak(${i})">view</button></td></tr>`).join("")+
+    `</table>` : "none yet";
+}
+function refreshStatusExtra(st){}
+
+async function enroll(){
+  const rid = $("rid").value.trim().toUpperCase(); if(!rid) return;
+  const r = await api("/api/enroll",{rid});
+  log(`✓ ${rid} enrolled — real ML-DSA-65 + ML-KEM-768 keypairs`, "g"); refresh();
+}
+async function upload(){
+  const f = $("pdffile").files[0]; if(!f) return;
+  const fd = new FormData(); fd.append("file", f); fd.append("name", f.name);
+  const r = await api("/api/upload", fd, true);
+  log(`✓ published ${f.name} → ${r.doc_id} (${r.aes})`, "c"); refresh();
+}
+$("pdffile").onchange = upload;
+async function loadDemoPdf(){
+  const r = await api("/api/upload_demo", {}, false).catch(async e=>{
+    // fallback: synthesize client-side? server route exists; just log
+    log("✗ demo pdf route failed", "r"); throw e;});
+  log(`✓ demo brief published → ${r.doc_id} (${r.doc_hash})`, "c"); refresh();
+}
+async function decrypt(){
+  const doc = $("decDoc").value, rid = $("decRid").value; if(!doc||!rid) return;
+  log(`⏳ ${rid} decrypting ${doc} — ML-KEM decaps → PN derive → embed → sign → ACK gate…`);
+  const r = await api("/api/decrypt",{doc_id:doc, rid});
+  COPIES.push({file:r.saved_as, label:`${rid}/${doc} · ${r.session_id.slice(0,8)} · ${r.watermark.psnr_db}dB`});
+  $("lastCopy").innerHTML = `<b style="color:var(--green)">GATE ${r.render_gate}</b><br>
+    session <b>${r.session_id.slice(0,8)}</b> · PN-commit ${r.pn_commit} ·
+    <b>${r.watermark.psnr_db} dB</b> · ${r.watermark.cells} cells · ${r.watermark.mode} α=${r.watermark.alpha}
+    · pages ${r.watermark.pages_marked}`;
+  log(`✓ copy released: ${r.saved_as}`, "g"); refresh();
+}
+async function leak(){
+  const saved = $("copySel").value, attack = $("attack").value; if(!saved) return;
+  const r = await api("/api/leak",{saved_as:saved, attack});
+  LEAKS.push({name:r.leak});
+  log(`⚠ leaked artifact: ${r.leak}`, "r"); refresh();
+}
+function viewLeak(i){ window.open("/api/file/leaks/"+LEAKS[i].name, "_blank"); }
+async function trace(){
+  const name = $("leakSel").value; if(!name) return;
+  log("⏳ tracing — fair re-sync (25 shifts/candidate) → z vs re-derived PNs…");
+  const t = await api("/api/trace",{leak_name:name});
+  const v = $("verdict"); v.style.display="block";
+  const attr = t.verdict==="ATTRIBUTED";
+  v.className = "verdict "+(attr?"attr":"unattr"); v.classList.add("flash");
+  $("vBig").textContent = t.verdict;
+  const b = t.best? t.best : {recipient:"—",z:0};
+  $("vSmall").innerHTML = attr?
+    `recipient <b>${b.recipient}</b> · session <b>${b.session}</b> · z = ${b.z}σ ≥ T=6σ`:
+    `no accusation — best z = ${b.z?t.best.z:"—"}σ < T=6σ (never accuse on a weak match)`;
+  const pct = Math.max(2, Math.min(100, (b.z/12)*100));
+  $("vMeterWrap").className = "meter"+(b.z>=6?"":" hot"); $("vMeter").style.width = pct+"%";
+  $("vZ2").textContent = b.z? b.z+"σ" : "—";
+  $("proof").innerHTML = t.proof_chain && Object.keys(t.proof_chain).length? `<br><b style="color:var(--mut)">PROOF CHAIN</b><br>`+
+    Object.entries(t.proof_chain).map(([k,v])=>`<span style="color:var(--dim)">${k}:</span> ${v}`).join("<br>") : "";
+  $("ranking").innerHTML = (t.ranking||[]).slice(0,5).map((r,i)=>
+    `<div class="rank ${i==0&&attr?'top':''}"><span class="who">${r.recipient}/${r.session}</span>
+     <span style="color:var(--dim)">per-page ${r.per_page_z}</span><span class="z">${r.z}σ</span></div>`).join("");
+  log(`TRACE ${t.verdict} — best ${b.recipient}/${b.session} ${b.z}σ (${t.shifts_searched} shifts, ${t.null_trials} null trials)`, attr?"g":"c");
+  refresh();
+}
+async function tamper(kind){
+  const r = await api("/api/tamper",{kind});
+  $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"bad":"ok";
+  log(kind==="forged_checkpoint"? `⚔ forged checkpoint: ${r.why}` : `⚔ admin tamper: ${r.why}`, "r"); refresh();
+}
+async function heal(){
+  const r = await api("/api/heal",{node:0});
+  $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"ok":"bad";
+  log(`♻ heal: ${r.why}`, r.ok?"g":"r"); refresh();
+}
+refresh(); log("TraceSeal command center online — post-quantum, air-gapped, 3-node ledger","c");
+</script>
+</body>
+</html>

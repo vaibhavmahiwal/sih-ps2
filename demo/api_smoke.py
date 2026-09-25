@@ -1,0 +1,79 @@
+"""API smoke test: starts nothing — assumes server on :8018 — and hits every
+endpoint in sequence, printing compact PASS/FAIL lines. Run inside the same
+shell that launched uvicorn."""
+import json
+import urllib.request
+
+BASE = "http://127.0.0.1:8018"
+
+
+def call(path, body=None, method=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data,
+                                 method=method or ("POST" if data else "GET"),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read().decode())
+
+
+fails = []
+
+
+def check(name, cond, detail=""):
+    print(f"  [{'OK' if cond else 'XX'}] {name}" + (f" — {detail}" if detail else ""))
+    if not cond:
+        fails.append(name)
+
+
+doc_id = None
+
+st = call("/api/status", method="GET")
+check("status", "ledger" in st)
+check("doc_list present", isinstance(st.get("doc_list"), list))
+
+r = call("/api/upload_demo")
+doc_id = r["doc_id"]
+check("upload_demo", doc_id.startswith("DOC-"), r["doc_hash"])
+
+for rid in ("A", "B", "C"):
+    call("/api/enroll", {"rid": rid})
+check("enroll A/B/C", True)
+
+r = call("/api/distribute", {"doc_id": doc_id, "rid": "B"})
+check("distribute B", "wrapped" in r["dek"])
+
+r = call("/api/decrypt", {"doc_id": doc_id, "rid": "B"})
+check("decrypt + render gate", "RELEASED" in r["render_gate"],
+      f"{r['watermark']['psnr_db']} dB, pages {r['watermark']['pages_marked']}")
+saved = r["saved_as"]
+
+r = call("/api/leak", {"saved_as": saved, "attack": "jpeg30"})
+check("leak jpeg30", r["leak"].endswith(".pdf"), r["leak"])
+
+t = call("/api/trace", {"leak_name": r["leak"]})
+check("trace ATTRIBUTED B", t["verdict"] == "ATTRIBUTED" and t["best"]["recipient"] == "B",
+      f"z={t['best']['z']}σ, runner-up {t['runner_up_z']}σ, null max {t['null_max_abs_z']}σ")
+check("proof chain", t["proof_chain"].get("attestation_signature") == "VALID")
+
+r = call("/api/leak", {"saved_as": saved, "attack": "screenshot"})
+t2 = call("/api/trace", {"leak_name": r["leak"]})
+check("screenshot → UNATTRIBUTED", t2["verdict"] == "UNATTRIBUTED",
+      f"best z={t2['best']['z'] if t2.get('best') else '—'}σ")
+
+r = call("/api/tamper", {"kind": "delete", "node": 0})
+check("tamper delete caught", r["ok"] is True, r["why"][:70])
+r = call("/api/heal", {"node": 0})
+check("quorum heal", r["ok"] is True, r["why"][:70])
+
+r = call("/api/tamper", {"kind": "forged_checkpoint"})
+check("forged checkpoint rejected", r["ok"] is True, r["why"][:70])
+
+rows = call("/api/rows?limit=25", method="GET")
+check("rows feed", len(rows["rows"]) > 0)
+
+st = call("/api/status", method="GET")
+allok = all(v["ok"] is True for k, v in st["verify"].items() if k.startswith("node"))
+check("all nodes verify", allok)
+
+print(f"\n{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
+raise SystemExit(0 if not fails else 1)
