@@ -2,6 +2,7 @@
 across 3 local nodes with quorum append (the "DLT gap" build item). A single
 admin tampering with one node is overruled by the other two.
 """
+import hashlib
 import json
 import os
 import threading
@@ -298,3 +299,96 @@ class LedgerNetwork:
 
     def rows_view(self, limit=200):
         return list(reversed(self.nodes[0].rows[-limit:]))
+
+    # ------------------------------------------------------------- node lifecycle (item 17/18)
+    def set_node_state(self, node: int, online: bool) -> dict:
+        """Simulate a node going OFFLINE / rejoining. Quorum math reacts live:
+        3 online → 3/3 · 1 offline → 2/3 QUORUM AVAILABLE · 2 offline → WRITE BLOCKED."""
+        self.nodes[node].online = bool(online)
+        online_n = sum(1 for n in self.nodes if n.online)
+        quorum = "QUORUM AVAILABLE" if online_n >= self.QUORUM else "WRITE BLOCKED"
+        return {"ok": True, "why": f"node{node} {'ONLINE' if online else 'OFFLINE'} → "
+                                    f"{online_n}/3 · {quorum}",
+                "online": online_n, "quorum": online_n >= self.QUORUM}
+
+    def health(self) -> dict:
+        """Cluster health view for the dashboard: per-node state, quorum,
+        chain validity, checkpoint validity, latest sequence."""
+        per = {}
+        for n in self.nodes:
+            v = n.verify() if n.online else {"ok": None, "why": "OFFLINE"}
+            per[f"node{n.node_id}"] = {"online": n.online, "rows": len(n.rows),
+                                       "checkpoints": len(n.checkpoints),
+                                       "chain_ok": v.get("ok"), "why": v.get("why")}
+        online_n = sum(1 for n in self.nodes if n.online)
+        cps = self.nodes[0].checkpoints
+        cp_ok = True
+        for cp in cps:
+            if self.authority.verify_checkpoint_with(
+                    {"root": cp["root"], "up_to_seq": cp["up_to_seq"],
+                     "sigs": cp.get("sigs", [])}) < 2:
+                cp_ok = False
+        return {"nodes": per, "online": online_n, "quorum_needed": self.QUORUM,
+                "quorum_ok": online_n >= self.QUORUM,
+                "write_state": "AVAILABLE" if online_n >= self.QUORUM else "WRITE BLOCKED",
+                "latest_seq": self.seq,
+                "checkpoint_sigs_ok": cp_ok}
+
+    def automated_recovery_test(self) -> dict:
+        """Item 18 — the full DR drill, one call:
+        corrupt node0 (edit) → detect → heal from healthy majority → verify
+        chain + Merkle checkpoints → node rejoins → cluster healthy."""
+        steps = []
+        victim = 0
+        r = self.attack_edit_row(victim, max(0, len(self.nodes[victim].rows) - 2))
+        steps.append({"step": "corrupt node0 (edit payload)", "detected": bool(r["ok"]),
+                      "detail": r["why"]})
+        h = self.heal(victim)
+        steps.append({"step": "identify healthy majority + rebuild node0",
+                      "ok": bool(h["ok"]), "detail": h["why"]})
+        v = self.nodes[victim].verify()
+        steps.append({"step": "verify hash chain after rebuild", "ok": bool(v["ok"]),
+                      "detail": v["why"]})
+        cps_ok = all(self.authority.verify_checkpoint_with(
+            {"root": cp["root"], "up_to_seq": cp["up_to_seq"], "sigs": cp.get("sigs", [])}) >= 2
+            for cp in self.nodes[victim].checkpoints)
+        steps.append({"step": "verify Merkle checkpoint signatures", "ok": bool(cps_ok),
+                      "detail": f"{len(self.nodes[victim].checkpoints)} checkpoints, 2-of-3 sigs"})
+        hv = self.health()
+        steps.append({"step": "node rejoins — cluster healthy", "ok": hv["quorum_ok"] and hv["checkpoint_sigs_ok"],
+                      "detail": f"{hv['online']}/3 online · {hv['write_state']}"})
+        ok = all(s.get("ok", s.get("detected", False)) for s in steps)
+        return {"ok": ok, "steps": steps}
+
+    def export_checkpoint(self) -> dict:
+        """Item 19 — externalized checkpoint file: sequence, merkle root,
+        previous checkpoint hash, timestamp, authority signatures. An external
+        verifier checks ledger DB + this file without trusting the DB alone."""
+        up_to = min(len(n.rows) for n in self.nodes if n.online) or len(self.nodes[0].rows)
+        root = self.nodes[0].merkle_root(up_to)
+        cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
+        prev_h = "00" * 32
+        if self.nodes[0].checkpoints:
+            last = self.nodes[0].checkpoints[-1]
+            prev_h = hashlib.sha3_256(
+                (str(last.get('up_to_seq')) + last.get('root')).encode()).hexdigest()
+        export = {
+            "type": "traceseal_checkpoint",
+            "sequence": up_to,
+            "merkle_root": root,
+            "previous_checkpoint_hash": prev_h,
+            "timestamp": time.time(),
+            "authority_signatures": cp["sigs"],
+            "chain_length": len(self.nodes[0].rows),
+        }
+        import os as _os
+        out_dir = _os.path.join(_os.path.dirname(_os.path.dirname(
+            _os.path.dirname(_os.path.abspath(__file__)))), "storage", "checkpoints")
+        _os.makedirs(out_dir, exist_ok=True)
+        out = _os.path.join(out_dir, f"checkpoint_{up_to:06d}.json")
+        with open(out, "w") as f:
+            json.dump(export, f, indent=2)
+        # also record on the ledger that an externalization happened
+        self.append("checkpoint_export", {"sequence": up_to, "root": root[:16] + "…",
+                                          "file": _os.path.basename(out)})
+        return export

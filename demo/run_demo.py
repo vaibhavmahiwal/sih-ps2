@@ -83,6 +83,15 @@ def main():
     step("UNATTRIBUTED", t2["verdict"] == "UNATTRIBUTED",
          f"best z={t2['best']['z'] if t2.get('best') else '—'}σ < T=6σ")
 
+    print("\n== 5b. Crop attacks (screenshot → cropped 30% / 50%) → crop recovery ==")
+    for c in ("crop30", "crop50"):
+        leak_c = sys_root.simulate_leak(leak_path, c)
+        with open(leak_c, "rb") as f:
+            tc = sys_root.trace_leak(f.read(), case_id=f"CASE-{c.upper()}")
+        step(f"{c} → ATTRIBUTED (crop recovery)",
+             tc["verdict"] == "ATTRIBUTED" and tc["best"]["recipient"] == "B",
+             f"z={tc['best']['z'] if tc.get('best') else '—'}σ")
+
     print("\n== 6. Evil admin tamper lab (3-node replicated ledger) ==")
     net = sys_root.ledger
     n0 = len(net.nodes[0].rows)
