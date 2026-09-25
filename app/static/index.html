@@ -42,7 +42,7 @@
   input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
          padding:8px 10px;font:inherit;font-size:12px;width:100%}
   input:focus,select:focus{outline:none;border-color:var(--cyan)}
-  .row{display:flex;gap:8px;margin-top:8px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
   .row > *{flex:1}
   .kv{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;color:var(--mut)}
   .kv b{color:var(--ink);font-weight:500;text-align:right;word-break:break-all}
@@ -241,27 +241,48 @@ async function refresh(){
   await refreshDocs(st);
 }
 async function refreshDocs(st){
-  // derive docs + recipients from the server status payload
+  // server is the source of truth — lists survive page refreshes
   const docs = st.doc_list || [];
-  $("decDoc").innerHTML = docs.map(d=>`<option value="${d.doc_id}">${d.doc_id} · ${d.name}</option>`).join("") || "<option value=''>—</option>";
+  // decrypt dropdown: ONLY documents with at least one wrapped recipient.
+  // (selecting an undistributed doc was a guaranteed 404 — now impossible.)
+  const dec = $("decDoc");
+  const openable = docs.filter(d => (d.wrapped||[]).length > 0);
+  const prevDoc = dec.value;
+  dec.innerHTML = openable.length
+    ? openable.map(d=>`<option value="${d.doc_id}">${d.doc_id} · ${d.name} — access: ${d.wrapped.join(", ")}</option>`).join("")
+    : `<option value=''>— distribute a document first —</option>`;
+  if (openable.some(d=>d.doc_id===prevDoc)) dec.value = prevDoc;
+  $("decRid").innerHTML = (st.enrolled||[]).map(r=>`<option>${r}</option>`).join("");
+  // distribute area: one labeled row per document
   $("distList").innerHTML = docs.length? "" : "publish a document first…";
   $("distBtns").innerHTML = "";
   docs.forEach(d=>{
     const div=document.createElement("div"); div.className="hint"; div.style.marginTop="6px";
     div.innerHTML=`<b style="color:var(--ink)">${d.doc_id}</b> <span style="color:var(--dim)">${d.doc_hash}</span>
-      — wrapped: ${d.wrapped.join(",")||"none"}`;
+      — access: ${d.wrapped.join(", ")||"none"}`;
     $("distList").appendChild(div);
     const row=document.createElement("div"); row.className="row";
     (st.enrolled||[]).filter(r=>!d.wrapped.includes(r)).forEach(rid=>{
-      const b=document.createElement("button"); b.textContent=`Distribute → ${rid}`;
-      b.onclick=()=>api("/api/distribute",{doc_id:d.doc_id,rid}).then(x=>{log(`✓ KEM wrap + escrow for ${rid}`, "g");refresh()});
+      const b=document.createElement("button"); b.textContent=`${d.doc_id} → ${rid}`;
+      b.onclick=()=>api("/api/distribute",{doc_id:d.doc_id,rid}).then(x=>{log(`✓ KEM wrap + escrow for ${rid} on ${d.doc_id}`, "g");refresh()});
       row.appendChild(b);
     });
-    $("distBtns").appendChild(row);
+    if(row.children.length) $("distBtns").appendChild(row);
   });
-  $("decRid").innerHTML = (st.enrolled||[]).map(r=>`<option>${r}</option>`).join("");
-  $("copySel").innerHTML = COPIES.map(c=>`<option value="${c.file}">${c.label}</option>`).join("");
-  $("leakSel").innerHTML = LEAKS.map(l=>`<option value="${l.name}">${l.name}</option>`).join("") || "<option value=''>—</option>";
+  // recipient copies — rebuilt from disk every refresh
+  COPIES = (st.copies||[]).map(f=>{
+    const p = f.slice(0,-4).split("_");
+    const sess = p.pop(), docid = p.pop(), rid = p.join("_");
+    return {file:f, label:`${rid} · ${docid} · session ${sess}`};
+  });
+  $("copySel").innerHTML = COPIES.map(c=>`<option value="${c.file}">${c.label}</option>`).join("")
+    || "<option value=''>— decrypt a document first —</option>";
+  // leaked artifacts — rebuilt from disk every refresh
+  const prevLeak = $("leakSel").value||"";
+  LEAKS = (st.leaks||[]).map(f=>({name:f}));
+  $("leakSel").innerHTML = LEAKS.map(l=>`<option value="${l.name}">${l.name}</option>`).join("")
+    || "<option value=''>— no leaks yet —</option>";
+  if (LEAKS.some(l=>l.name===prevLeak)) $("leakSel").value = prevLeak;
   $("leakTable").innerHTML = LEAKS.length? `<table><tr><th>artifact</th><th></th></tr>`+
     LEAKS.map((l,i)=>`<tr><td><b>${l.name}</b></td><td><button onclick="viewLeak(${i})">view</button></td></tr>`).join("")+
     `</table>` : "none yet";
@@ -290,7 +311,6 @@ async function decrypt(){
   const doc = $("decDoc").value, rid = $("decRid").value; if(!doc||!rid) return;
   log(`⏳ ${rid} decrypting ${doc} — ML-KEM decaps → PN derive → embed → sign → ACK gate…`);
   const r = await api("/api/decrypt",{doc_id:doc, rid});
-  COPIES.push({file:r.saved_as, label:`${rid}/${doc} · ${r.session_id.slice(0,8)} · ${r.watermark.psnr_db}dB`});
   $("lastCopy").innerHTML = `<b style="color:var(--green)">GATE ${r.render_gate}</b><br>
     session <b>${r.session_id.slice(0,8)}</b> · PN-commit ${r.pn_commit} ·
     <b>${r.watermark.psnr_db} dB</b> · ${r.watermark.cells} cells · ${r.watermark.mode} α=${r.watermark.alpha}
@@ -300,7 +320,6 @@ async function decrypt(){
 async function leak(){
   const saved = $("copySel").value, attack = $("attack").value; if(!saved) return;
   const r = await api("/api/leak",{saved_as:saved, attack});
-  LEAKS.push({name:r.leak});
   log(`⚠ leaked artifact: ${r.leak}`, "r"); refresh();
 }
 function viewLeak(i){ window.open("/api/file/leaks/"+LEAKS[i].name, "_blank"); }

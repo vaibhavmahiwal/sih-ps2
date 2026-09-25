@@ -175,6 +175,20 @@ def api_status():
         for d in (SYSTEM.documents[doc_id] | {"doc_id": doc_id}
                   for doc_id in SYSTEM.documents)
     ]
+
+    def _recent(dirpath, limit=12):
+        """Newest PDF artifacts (recipient copies / leaks) — lets the UI rebuild
+        its lists after a page refresh (server is the source of truth)."""
+        try:
+            files = [(os.path.getmtime(os.path.join(dirpath, f)), f)
+                     for f in os.listdir(dirpath) if f.endswith(".pdf")]
+        except OSError:
+            return []
+        files.sort(reverse=True)
+        return [f for _, f in files[:limit]]
+
+    st["copies"] = _recent(USERS_DIR)
+    st["leaks"] = _recent(LEAKS_DIR)
     return st
 
 
