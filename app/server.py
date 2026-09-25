@@ -115,6 +115,12 @@ def api_trace(req: TraceReq):
             return JSONResponse(status_code=500, content={"error": repr(e)})
 
 
+@app.post("/api/checkpoint")
+def api_checkpoint():
+    """Seal a fresh 2-of-3-signed Merkle checkpoint over the current chain."""
+    return SYSTEM.ledger.auto_checkpoint()
+
+
 @app.post("/api/tamper")
 def api_tamper(req: TamperReq):
     net = SYSTEM.ledger
@@ -141,6 +147,7 @@ def api_heal(req: HealReq):
 
 
 @app.get("/api/upload_demo")
+@app.post("/api/upload_demo")
 def api_upload_demo():
     """Publish the built-in classified demo brief (same asset as demo/run_demo.py)."""
     from demo.run_demo import fitz_make_pdf

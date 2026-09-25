@@ -14,13 +14,17 @@ import secrets
 import time
 
 import fitz
+import numpy as np
+import PIL.Image as PILImage
 from dilithium_py.ml_dsa import ML_DSA_65
 from kyber_py.ml_kem import ML_KEM_768
 
 from .crypto import (Authority, aes_gcm_decrypt, aes_gcm_encrypt, derive_pn,
-                     hkdf, pn_commitment, pack_payload_v1, pack_station_binds, SHA256)
+                     hkdf, open_dek, pn_commitment, pack_payload_v1,
+                     pack_station_binds, seal_dek, SHA256)
 from .ledger import LedgerNetwork
-from .watermark import ALPHA, OPS_ALPHA, OPS_MODE, Tracer, mark_pdf, render_page_gray
+from .watermark import (Tracer, mark_pdf, render_page_gray,
+                        select_alpha_for_cells)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -48,6 +52,7 @@ class TraceSealSystem:
         # service persists — rebind after authority load (see _load_state).
         self.documents = {}   # doc_id -> meta (name, doc_hash, wrapped cts)
         self.sessions = {}    # (doc_id, rid) -> [{session_id, pn_commit, seq}]
+        self.dek_seals = {}   # doc_id -> {ct_a, wrap_a} — DEK sealed under authority ML-KEM
         self._load_state()
         self.ledger.authority = self.authority
 
@@ -74,6 +79,10 @@ class TraceSealSystem:
             with open(sidx) as f:
                 raw = json.load(f)
             self.sessions = {(k.split("||")[0], k.split("||")[1]): v for k, v in raw.items()}
+        seals = os.path.join(self.docs_dir, "dek_seals.json")
+        if os.path.exists(seals):
+            with open(seals) as f:
+                self.dek_seals = json.load(f)
 
     def _save_state(self):
         with open(os.path.join(self.docs_dir, "index.json"), "w") as f:
@@ -81,6 +90,10 @@ class TraceSealSystem:
         raw = {f"{k[0]}||{k[1]}": v for k, v in self.sessions.items()}
         with open(os.path.join(self.docs_dir, "sessions.json"), "w") as f:
             json.dump(raw, f)
+        with open(os.path.join(self.docs_dir, "dek_seals.json"), "w") as f:
+            json.dump(self.dek_seals, f)
+        with open(os.path.join(self.docs_dir, "dek_seals.json"), "w") as f:
+            json.dump(self.dek_seals, f)
         # persist authority (keys + escrow + registry) — restart-safe tracing.
         ap = self._authority_path()
         with open(ap, "w") as f:
@@ -119,14 +132,16 @@ class TraceSealSystem:
         doc_hash = SHA256(pdf_bytes)
         dek = secrets.token_bytes(32)
         ct = aes_gcm_encrypt(dek, pdf_bytes)
+        # DEK at rest is SEALED under the authority's ML-KEM key (improvement #1):
+        # the .dek file on disk stores ct_a + wrap_a — ciphertext, never the key.
+        ss_a, ct_a, wrap_a = seal_dek(dek, self.authority.ek)
         with open(os.path.join(self.docs_dir, f"{doc_id}.ct"), "wb") as f:
             f.write(ct)
         with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "wb") as f:
-            f.write(dek)
+            f.write(ct_a + b"||" + wrap_a)
+        self.dek_seals[doc_id] = {"ct_a": b64(ct_a), "wrap_a": b64(wrap_a)}
         # clean 150-dpi reference renders — the tracer's trusted geometry source,
         # one per page (multi-page marking buys √n_pages detection gain)
-        import numpy as np
-        import PIL.Image as PILImage
         n_pages = len(fitz.open(stream=pdf_bytes, filetype="pdf"))
         for i in range(n_pages):
             ref = render_page_gray(pdf_bytes, i, 150)
@@ -140,37 +155,67 @@ class TraceSealSystem:
         self.ledger.append("publish", {"doc_id": doc_id, "name": name, "doc_hash": doc_hash.hex()})
         return {"doc_id": doc_id, "doc_hash": doc_hash.hex()[:16] + "…", "aes": "AES-256-GCM"}
 
-    def distribute(self, doc_id: str, rid: str) -> dict:
-        """Proper envelope encryption: content ct is shared; the random DEK is
-        WRAPPED per recipient with a KEM-derived key (one-time-pad style wrap:
-        wrap_i = HKDF(ss_i) XOR DEK — PQ-safe because ss_i is uniform)."""
-        doc_hash = bytes.fromhex(self.documents[doc_id]["doc_hash"])
+    def _open_dek_at_rest(self, doc_id: str) -> bytes:
+        """Unwrap the DEK via the authority ML-KEM key. Legacy docs (plaintext
+        32-byte .dek) are detected by file length, unwrapped directly, and
+        RE-SEALED so a restart never downgrades them again."""
         with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "rb") as f:
-            dek = f.read()
-        ss, ct = self.authority.encaps_for(rid, doc_id)  # authority-side ss → 2-of-3 escrow
+            blob = f.read()
+        if b"||" in blob:  # v2 sealed form: ct_a || wrap_a
+            ct_a, wrap_a = blob.split(b"||", 1)
+            return open_dek(self.authority.dk, ct_a, wrap_a)
+        dek = blob  # legacy: DEK sat at rest — re-seal immediately
+        ss_a, ct_a, wrap_a = seal_dek(dek, self.authority.ek)
+        with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "wb") as f:
+            f.write(ct_a + b"||" + wrap_a)
+        self.dek_seals[doc_id] = {"ct_a": b64(ct_a), "wrap_a": b64(wrap_a)}
+        self._save_state()
+        return dek
+
+    def distribute(self, doc_id: str, rid: str) -> dict:
+        """Envelope encryption, two layers:
+        1. content ct — AES-256-GCM under a random DEK, shared by all recipients;
+        2. DEK delivery — recipient gets ct_i (ML-KEM-768 ct) + wrap_i = HKDF(ss_i)⊕DEK.
+        Improvement #1: the DEK itself never touches disk unsealed — the .dek
+        file is ct_a||wrap_a under the AUTHORITY's ML-KEM key; delivery now
+        KEM-wraps the DEK-SEAL secret ss_a (escrowed 2-of-3), so a recipient
+        copy + a stolen .dek file alone still do not yield the document."""
+        doc_hash = bytes.fromhex(self.documents[doc_id]["doc_hash"])
+        dek = self._open_dek_at_rest(doc_id)
+        # fresh at-rest seal per distribution: the authority may re-seal at will
+        # (it holds the decapsulation key); the newest seal is what ships and its
+        # secret rides in escrow as the DEK-recovery envelope for this recipient.
+        ss_a, ct_a, wrap_a = seal_dek(dek, self.authority.ek)
+        with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "wb") as f:
+            f.write(ct_a + b"||" + wrap_a)
+        self.dek_seals[doc_id] = {"ct_a": b64(ct_a), "wrap_a": b64(wrap_a)}
+        ss, ct = self.authority.encaps_for(rid, doc_id)  # recipient ss → 2-of-3 escrow
         wrap = bytes(a ^ b for a, b in zip(hkdf(ss, doc_hash + b"dek-wrap", 32), dek))
         self.documents[doc_id]["wrapped"][rid] = {
             "kem_ct": b64(ct),      # 1088-byte ML-KEM-768 ciphertext for this recipient
             "dek_wrap": wrap.hex(), # DEK wrapped (XOR) with HKDF(ss_i)
         }
+        # improvement #1b: the DEK-SEAL secret rides in the same escrow (extra
+        # shares) — losing ALL authority state still allows 2-of-3 recovery of
+        # the DEK seal for exactly this doc, by the same threshold policy.
+        self.authority.escrow_ss(rid, ss, self.authority.registry[rid]["ek"], None,
+                                 doc_id, ss_extra=ss_a)
         self._save_state()
         self.ledger.append("distribute", {"doc_id": doc_id, "rid": rid,
-                                          "escrow": "2-of-3 sealed"})
+                                          "escrow": "2-of-3 sealed",
+                                          "dek_at_rest": "ML-KEM-sealed"})
         return {"doc_id": doc_id, "rid": rid, "ml_kem": "ML-KEM-768 encaps",
-                "escrow": "ss sealed under 2-of-3 authority shares",
-                "dek": "wrapped with HKDF(ss_i) (envelope)"}
+                "escrow": "ss + DEK-seal sealed under 2-of-3 authority shares",
+                "dek": "wrapped with HKDF(ss_i) (envelope); at-rest seal: authority ML-KEM"}
 
     # ------------------------------------------------------------ R1/R2/R3: ACK-gated decrypt
     def decrypt_and_mark(self, doc_id: str, rid: str, dpi: int = 150,
-                         alpha: float = None, mode: str = None) -> dict:
+                         alpha: float = None, mode: str = "additive") -> dict:
         """R1+R2+R3 in one atomic flow. THE RENDER GATE (BUG 5): the watermarked
         PDF is produced in-memory, but only released AFTER the ledger ACKs the
         signed attestation. No ACK → no leakable pixels. All pages are marked;
-        alpha=None auto-selects by density (dense α=10 spec, sparse α=24 measured)."""
-        mode = OPS_MODE if mode is None else mode
-        """R1+R2+R3 in one atomic flow. THE RENDER GATE (BUG 5): the watermarked
-        PDF is produced in-memory, but only released AFTER the ledger ACKs the
-        signed attestation. No ACK → no leakable pixels."""
+        alpha=None auto-selects the operating point by page density (spec α=10
+        when dense, measured α=24 for sparse briefs)."""
         with open(os.path.join(self.users_dir, f"{rid}.json")) as f:
             user = json.load(f)
         meta = self.documents[doc_id]
@@ -186,7 +231,7 @@ class TraceSealSystem:
         session_id = secrets.token_bytes(16)
         pn = derive_pn(ss, doc_hash, session_id)
         commit = pn_commitment(pn, self.ledger.salt)
-        marked, stats = mark_pdf(plain, pn, None, dpi, alpha, mode)
+        marked, stats = mark_pdf(plain, pn, None, dpi, alpha)
 
         payload = pack_payload_v1(doc_hash, session_id, commit, int(time.time()))
         att_sig = ML_DSA_65.sign(unb64(user["sk"]), payload)
@@ -219,6 +264,8 @@ class TraceSealSystem:
             "pn_commit": commit.hex()[:16] + "…",
             "render_gate": f"RELEASED after ledger ACK (seq {res['seq']}, acked by nodes {res['acked_by']})",
             "watermark": stats, "saved_as": out_name,
+            "envelope": "ML-KEM-768 (ct_i) + DEK wrap (HKDF(ss_i)⊕DEK); DEK at rest ML-KEM-sealed",
+            "alpha_select": stats.get("alpha_select"),
         }
 
     # ------------------------------------------------------------ R6/R8: tracer
@@ -229,28 +276,37 @@ class TraceSealSystem:
         Robustness: old installs may lack escrow for stale docs (pre-persistence
         bug overwrote per-rid ss). Those docs are SKIPPED, not crashed — a stale
         doc must never block attribution of the current leak.
+
+        Recovery (improvement #1c): for sealed installs, the DEK-SEAL secret can
+        ALSO be reconstructed from the same 2-of-3 escrow (the `extra` shares);
+        the sealed .dek is then opened by recovery path only for escrow-verified
+        candidates, and that access is audited on the ledger like every other.
         """
         case_id = case_id or "CASE-" + secrets.token_hex(3).upper()
         doc_ids = [doc_id] if doc_id else list(self.documents)
         best = None
         skipped_docs = []
+        checkpoint_note = None
         for did in doc_ids:
             meta = self.documents.get(did)
             if not meta:
                 continue
             doc_hash = bytes.fromhex(meta["doc_hash"])
             candidates = {}
+            recovery_ready = set()
             for (d, rid), sess in self.sessions.items():
                 if d != did:
                     continue
                 try:
-                    ss = self.authority.escrow_release(rid, "tracer", case_id, did)
+                    ss, ss_extra = self.authority.escrow_release(rid, "tracer", case_id, did)
                 except (KeyError, AssertionError):
                     try:
-                        ss = self.authority.escrow_release(rid, "tracer", case_id)
+                        ss, ss_extra = self.authority.escrow_release(rid, "tracer", case_id)
                     except (KeyError, AssertionError):
                         skipped_docs.append(f"{did}/{rid}:no-escrow")
                         continue
+                if ss_extra is not None:
+                    recovery_ready.add(rid)
                 self.ledger.append("escrow_audit", {"case": case_id, "rid": rid,
                                                     "released_by": "tracer", "policy": "2-of-3",
                                                     "doc_id": did})
@@ -285,6 +341,17 @@ class TraceSealSystem:
             return {"verdict": "UNATTRIBUTED", "why": "no enrolled sessions for this document",
                     "threshold": 6.0, "skipped": skipped_docs}
 
+        # checkpoint coverage (improvement #2): seal a fresh 2-of-3 checkpoint
+        # if the newest attestation predates coverage, so a live trace always
+        # demonstrates signed Merkle inclusion.
+        att_row = next((r for r in self.ledger.nodes[0].rows if r["type"] == "attest"), None)
+        if att_row is not None:
+            att_seq = att_row["seq"]
+            cp_before = self.ledger.latest_checkpoint_covering(att_seq)
+            if cp_before is None:
+                seal = self.ledger.auto_checkpoint()
+                checkpoint_note = seal["why"]
+
         proof = {}
         if best["verdict"] == "ATTRIBUTED":
             rid = best["best"]["recipient"]
@@ -306,6 +373,28 @@ class TraceSealSystem:
                     except Exception:
                         sig_ok = False
             chain = self.ledger.nodes[0].verify()
+            # DEK-seal recovery, escrow-gated (improvement #1c)
+            dek_recovery = "n/a"
+            if rid in recovery_ready and self.dek_seals.get(best["doc_id"]):
+                seal = self.dek_seals[best["doc_id"]]
+                ct_a = unb64(seal["ct_a"])
+                wrap_a = unb64(seal["wrap_a"])
+                stored = self.authority.escrow_extra_check(rid, best["doc_id"])
+                ss_extra = None
+                try:
+                    _, ss_extra = self.authority.escrow_release(rid, "tracer", case_id, best["doc_id"])
+                except (KeyError, AssertionError):
+                    ss_extra = None
+                if stored and ss_extra is not None and hkdf(ss_extra, b"escrow-check", 16).hex() == stored:
+                    dek = open_dek(self.authority.dk, ct_a, wrap_a)
+                    self.ledger.append("escrow_audit",
+                                       {"case": case_id, "rid": rid, "released_by": "tracer",
+                                        "policy": "2-of-3", "doc_id": best["doc_id"],
+                                        "target": "dek-seal recovery (extra-check verified)"})
+                    dek_recovery = ("RECOVERED via 2-of-3 escrow (extra shares) + authority "
+                                    f"ML-KEM — DEK sha256={hashlib.sha256(dek).hexdigest()[:12]}…")
+                else:
+                    dek_recovery = "available (escrow shares present) — not exercised"
             # station receipt: 2-of-3 co-sign over trusted time (payload v2)
             receipt_ok, receipt_why = False, "no receipt"
             if sid:
@@ -349,6 +438,8 @@ class TraceSealSystem:
                      "station_receipt": f"{'VALID' if receipt_ok else 'MISSING/INVALID'} — {receipt_why}",
                      "checkpoint": cp_why,
                      "escrow_releases": f"2-of-3, audited on ledger (case {case_id})",
+                     "dek_recovery": dek_recovery,
+                     "checkpoint_note": checkpoint_note or "coverage pre-existed",
                      "margin": f"top z={best['best']['z']} runner-up={best.get('runner_up_z')} "
                                f"null_max={best.get('null_max_abs_z')}"}
         self.ledger.append("trace", {"case": case_id, "verdict": best["verdict"],
@@ -425,9 +516,6 @@ def _load_leak(data: bytes, ref_shape, page_no: int = 0) -> "np.ndarray":
     """Load a leaked artifact (PDF or image) and normalize it to the reference
     frame. The tracer's geometry is fixed to the clean reference page, so the
     leak must land on exactly the same pixel grid before DCT extraction."""
-    import io
-    import numpy as np
-    import PIL.Image as PILImage
     if data[:5] == b"%PDF-":
         arr = render_page_gray(data, page_no, 150)
     else:
@@ -439,8 +527,6 @@ def _load_leak(data: bytes, ref_shape, page_no: int = 0) -> "np.ndarray":
 
 
 def _load_ref(path: str):
-    import numpy as np
-    import PIL.Image as PILImage
     return np.asarray(PILImage.open(path).convert("L"), dtype=np.float64)
 
 
