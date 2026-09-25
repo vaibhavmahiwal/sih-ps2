@@ -312,9 +312,10 @@ async function trace(){
   v.className = "verdict "+(attr?"attr":"unattr"); v.classList.add("flash");
   $("vBig").textContent = t.verdict;
   const b = t.best? t.best : {recipient:"—",z:0};
+  const run2 = (t.runner_up_z!==undefined)? ` · runner-up ${t.runner_up_z}σ · null-max ${t.null_max_abs_z}σ` : "";
   $("vSmall").innerHTML = attr?
-    `recipient <b>${b.recipient}</b> · session <b>${b.session}</b> · z = ${b.z}σ ≥ T=6σ`:
-    `no accusation — best z = ${b.z?t.best.z:"—"}σ < T=6σ (never accuse on a weak match)`;
+    `recipient <b>${b.recipient}</b> · session <b>${b.session}</b> · z = ${b.z}σ ≥ T=6σ${run2} · margin rule ≥2.0σ`:
+    `no accusation — best z = ${b.z?t.best.z:"—"}σ < T=6σ${run2} (never accuse on a weak match)`;
   const pct = Math.max(2, Math.min(100, (b.z/12)*100));
   $("vMeterWrap").className = "meter"+(b.z>=6?"":" hot"); $("vMeter").style.width = pct+"%";
   $("vZ2").textContent = b.z? b.z+"σ" : "—";

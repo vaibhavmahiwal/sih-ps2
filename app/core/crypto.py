@@ -126,7 +126,11 @@ def shamir_combine(share_pairs: list) -> bytes:
 
 # ---------------------------------------------------------------- Authority
 class Authority:
-    """Sender/authority: 3 ML-DSA-65 keypairs, per-recipient KEM encaps + escrow."""
+    """Sender/authority: 3 ML-DSA-65 keypairs, per-recipient KEM encaps + escrow.
+
+    Escrow is keyed by "doc_id||rid" (per-document ss). Legacy installs keyed
+    escrow by bare rid — both are read for backward compatibility.
+    """
 
     def __init__(self):
         self.keys = []  # [(id, pk, sk)]
@@ -134,51 +138,102 @@ class Authority:
             pk, sk = ML_DSA_65.keygen()
             self.keys.append((f"AUT{i+1}", pk, sk))
         self.pks = {aid: pk for aid, pk, _ in self.keys}
-        self.escrow = {}          # recipient_id -> {"sealed": bytes, "policy": "2-of-3", "at": ts}
+        self.escrow = {}          # "doc||rid" or legacy "rid" -> {"sealed":..., "policy":...}
         self.registry = {}        # recipient_id -> {"pk":..., "ek":..., "status":...}
+
+    # -- persistence -----------------------------------------------------
+    def to_dict(self) -> dict:
+        import base64
+        b64 = lambda b: base64.b64encode(b).decode()
+        return {
+            "keys": [{"id": aid, "pk": b64(pk), "sk": b64(sk)} for aid, pk, sk in self.keys],
+            "escrow": self.escrow,
+            "registry": {rid: {"pk": b64(v["pk"]), "ek": b64(v["ek"]),
+                               "status": v.get("status", "ACTIVE")}
+                         for rid, v in self.registry.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict):
+        import base64
+        unb64 = lambda s: base64.b64decode(s)
+        obj = cls.__new__(cls)
+        obj.keys = [(k["id"], unb64(k["pk"]), unb64(k["sk"])) for k in d.get("keys", [])]
+        if not obj.keys:  # corrupt/empty -> regenerate
+            obj.__init__()
+            return obj
+        obj.pks = {aid: pk for aid, pk, _ in obj.keys}
+        obj.escrow = d.get("escrow", {})
+        obj.registry = {rid: {"pk": unb64(v["pk"]), "ek": unb64(v["ek"]),
+                              "status": v.get("status", "ACTIVE")}
+                        for rid, v in d.get("registry", {}).items()}
+        return obj
+
+    @staticmethod
+    def _escrow_key(recipient_id: str, doc_id: str = None) -> str:
+        return f"{doc_id}||{recipient_id}" if doc_id else recipient_id
 
     # -- signatures ------------------------------------------------------
     def sign_checkpoint(self, root_hash: bytes, up_to_seq: int) -> dict:
+        import base64
         binds = root_hash + struct.pack("<Q", up_to_seq)
         sigs = []
         for aid, _, sk in self.keys[:2]:  # 2-of-3: first two sign
-            sigs.append({"id": aid, "sig": ML_DSA_65.sign(sk, binds)})
+            sigs.append({"id": aid, "sig": base64.b64encode(ML_DSA_65.sign(sk, binds)).decode()})
         return {"root": root_hash.hex(), "up_to_seq": up_to_seq, "sigs": sigs}
 
     def verify_checkpoint_with(self, cp: dict) -> int:
+        import base64
         binds = bytes.fromhex(cp["root"]) + struct.pack("<Q", cp["up_to_seq"])
         ok = 0
         for s in cp["sigs"]:
-            if s["id"] in self.pks and ML_DSA_65.verify(self.pks[s["id"]], binds, s["sig"]):
+            sig = s["sig"]
+            if isinstance(sig, str):
+                try:
+                    sig = base64.b64decode(sig)
+                except Exception:
+                    continue
+            if s["id"] in self.pks and ML_DSA_65.verify(self.pks[s["id"]], binds, sig):
                 ok += 1
         return ok
 
     def forge_checkpoint_single_key(self, root_hash: bytes, up_to_seq: int, stolen_idx: int = 0) -> dict:
         """Attack sim: one stolen key + one rogue (unregistered) key."""
+        import base64
         aid, _, sk = self.keys[stolen_idx]
         binds = root_hash + struct.pack("<Q", up_to_seq)
         return {"root": root_hash.hex(), "up_to_seq": up_to_seq,
-                "sigs": [{"id": aid, "sig": ML_DSA_65.sign(sk, binds)},
-                         {"id": "ROGUE", "sig": secrets.token_bytes(3309)}]}
+                "sigs": [{"id": aid, "sig": base64.b64encode(ML_DSA_65.sign(sk, binds)).decode()},
+                         {"id": "ROGUE", "sig": base64.b64encode(secrets.token_bytes(3309)).decode()}]}
 
     # -- escrow (review BUG 1) -------------------------------------------
-    def escrow_ss(self, recipient_id: str, ss: bytes, ek: bytes, pk: bytes):
+    def escrow_ss(self, recipient_id: str, ss: bytes, ek: bytes, pk: bytes, doc_id: str = None):
         shares = shamir_split(ss, 2, 3)
         sealed = {
             "policy": "2-of-3",
             "shares": [{"x": i + 1, "data": s.hex()} for i, s in enumerate(shares)],
             "check": hkdf(ss, b"escrow-check", 16).hex(),
             "sealed_at": time.time(),
+            "doc_id": doc_id,
+            "rid": recipient_id,
         }
         import json
-        self.escrow[recipient_id] = {"sealed": json.dumps(sealed), "policy": "2-of-3"}
+        key = self._escrow_key(recipient_id, doc_id)
+        self.escrow[key] = {"sealed": json.dumps(sealed), "policy": "2-of-3"}
+        # keep legacy bare-rid pointer for single-doc installs
+        if doc_id:
+            self.escrow[recipient_id] = self.escrow[key]
         self.registry[recipient_id] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
 
-    def escrow_release(self, recipient_id: str, authorized_by: str, case_id: str) -> bytes:
+    def escrow_release(self, recipient_id: str, authorized_by: str, case_id: str,
+                       doc_id: str = None) -> bytes:
         """Reconstruct ss_i from any 2 of 3 shares (2-of-3 policy).
         Caller MUST write an audit row — see service.release_and_audit()."""
         import json
-        rec = self.escrow[recipient_id]
+        key = self._escrow_key(recipient_id, doc_id)
+        rec = self.escrow.get(key) or self.escrow.get(recipient_id)
+        if rec is None:
+            raise KeyError(f"no escrow for {key}")
         sealed = json.loads(rec["sealed"])
         pairs = [(s["x"], bytes.fromhex(s["data"])) for s in sealed["shares"]]
         ss = shamir_combine(pairs[:2])
@@ -186,9 +241,9 @@ class Authority:
         return ss
 
     # -- KEM ---------------------------------------------------------------
-    def encaps_for(self, recipient_id: str):
+    def encaps_for(self, recipient_id: str, doc_id: str = None):
         """Authority-side encapsulation; ss is escrowed (2-of-3), ct goes to recipient."""
         ek = self.registry[recipient_id]["ek"]
         ss, ct = ML_KEM_768.encaps(ek)  # kyber-py returns (shared_secret, ct)
-        self.escrow_ss(recipient_id, ss, ek, self.registry[recipient_id]["pk"])
+        self.escrow_ss(recipient_id, ss, ek, self.registry[recipient_id]["pk"], doc_id)
         return ss, ct

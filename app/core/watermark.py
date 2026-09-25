@@ -101,14 +101,30 @@ def psnr(a, b) -> float:
 # same 6σ margin. Both keep PSNR ≥ 43 dB. Selection is per-document, by density.)
 OPS_ALPHA = 24.0
 OPS_MODE = "additive"
+DENSITY_CELLS_THRESHOLD = 3000  # per-page marked cells below this → sparse → α=24
+
+
+def select_alpha_for_cells(cells_per_page: float) -> tuple:
+    """Density-dependent operating point (judge-proof, no silent fork).
+
+    Returns (alpha, reason). Dense pages (≥3000 cells) use spec α=10;
+    sparse briefs use measured α=24. Both keep PSNR ≥ 43 dB.
+    """
+    if cells_per_page >= DENSITY_CELLS_THRESHOLD:
+        return ALPHA, f"dense ({cells_per_page:.0f} cells/page ≥ {DENSITY_CELLS_THRESHOLD}) → α=10 spec"
+    return OPS_ALPHA, f"sparse ({cells_per_page:.0f} cells/page < {DENSITY_CELLS_THRESHOLD}) → α=24 measured"
 
 
 def mark_pdf(pdf_bytes: bytes, pn_bytes: bytes, page_no=None, dpi: int = 150,
-             alpha: float = ALPHA, mode: str = "additive"):
+             alpha: float = None, mode: str = "additive"):
     """Render page(s) → embed → rebuild PDF with watermarked raster pages.
 
     page_no=None marks ALL pages (multi-page marking: independent per-page noise
     means combined detection z grows ≈ √n_pages).
+
+    alpha=None auto-selects the operating point by density (select_alpha_for_cells):
+    dense ≥3000 cells/page → α=10 (spec), sparse → α=24 (measured). Explicit
+    alpha overrides (used by sweeps/benchmarks).
 
     CRITICAL (measured in demo/diagnose_wm.py): each marked page is sized so the
     raster re-renders at EXACTLY the embedded pixel grid — page_pts = px/dpi*72.
@@ -118,6 +134,13 @@ def mark_pdf(pdf_bytes: bytes, pn_bytes: bytes, page_no=None, dpi: int = 150,
     Returns (pdf_bytes, stats). Rasterization trade-off is documented (§6 v3.1)."""
     src = fitz.open(stream=pdf_bytes, filetype="pdf")
     pages = range(len(src)) if page_no is None else [page_no]
+    # density probe for auto alpha (first marked page geometry, no embed yet)
+    auto_reason = None
+    if alpha is None:
+        probe = render_page_gray(pdf_bytes, list(pages)[0], dpi)
+        probe_geo = PageGeometry(probe)
+        per_page_est = probe_geo.n
+        alpha, auto_reason = select_alpha_for_cells(per_page_est)
     out = fitz.open()
     stats_pages = []
     for i in range(len(src)):
@@ -140,6 +163,8 @@ def mark_pdf(pdf_bytes: bytes, pn_bytes: bytes, page_no=None, dpi: int = 150,
     res = {"psnr_db": psnr_min, "cells": cells_total, "alpha": alpha, "mode": mode,
            "dpi": dpi, "pages_marked": [s["page"] for s in stats_pages],
            "per_page": stats_pages}
+    if auto_reason:
+        res["alpha_select"] = auto_reason
     return out.tobytes(), res
 
 

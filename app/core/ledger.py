@@ -123,13 +123,25 @@ class LedgerNetwork:
         self.authority = authority
         self.nodes = [LedgerNode(i, dirpath) for i in range(3)]
         self.lock = threading.Lock()
-        self.seq = len(self.nodes[0].rows)
+        mx = 0
+        for n in self.nodes:
+            for r in n.rows:
+                if r.get("seq", 0) > mx:
+                    mx = r["seq"]
+        self.seq = mx
         self.salt = b"traceseal-pn-salt-v1"
 
     def append(self, rtype: str, payload: dict, ts=None) -> dict:
         """Station-coordinated quorum append. Returns {ack, seq, row, acked_by}."""
         with self.lock:
-            self.seq += 1
+            # monotonic seq: never reuse a seq that already exists on any node
+            # (restart/heal previously reset a pure counter and duplicated seqs).
+            mx = self.seq
+            for n in self.nodes:
+                for r in n.rows:
+                    if r.get("seq", 0) > mx:
+                        mx = r["seq"]
+            self.seq = mx + 1
             seq = self.seq
             ts = ts if ts is not None else time.time()
             payload_bytes = json.dumps(payload, sort_keys=True).encode()
@@ -148,18 +160,66 @@ class LedgerNetwork:
 
     def checkpoint(self) -> dict:
         up_to = min(len(n.rows) for n in self.nodes if n.online) or len(self.nodes[0].rows)
+        # up_to is a ROW COUNT; coverage check uses row counts, not seq numbers
+        # (seq is monotonic but may skip after restarts — never equate the two).
         root = self.nodes[0].merkle_root(up_to)
         cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
         for n in self.nodes:
             if n.online:
-                n.checkpoints.append({"up_to_seq": up_to, "root": root})
+                n.checkpoints.append({"up_to_seq": up_to, "root": root,
+                                      "sigs": cp["sigs"]})
                 n._persist()
         return cp
+
+    def latest_checkpoint_covering(self, seq: int):
+        """Return the newest checkpoint whose row-count covers `seq`.
+        Seq here is the attestation row's seq; coverage is approximated by
+        row count since seq is monotonic-increasing with rows."""
+        best = None
+        for cp in self.nodes[0].checkpoints:
+            # checkpoint stores row-count in up_to_seq (legacy name) + sigs
+            if cp.get("up_to_seq", 0) >= 1:
+                ok = self.authority.verify_checkpoint_with(
+                    {"root": cp["root"], "up_to_seq": cp["up_to_seq"],
+                     "sigs": cp.get("sigs", [])})
+                c = dict(cp)
+                c["sigs_ok"] = ok
+                if ok >= 2 and (best is None or c["up_to_seq"] > best["up_to_seq"]):
+                    best = c
+        if best is None:
+            return None
+        # does it cover this attestation? attestation with seq S lives at row
+        # index ~ (position in chain); use row-count heuristic: covered if the
+        # checkpoint was taken after the row exists.
+        n_rows = len(self.nodes[0].rows)
+        # find row index of seq
+        idx = next((i for i, r in enumerate(self.nodes[0].rows)
+                    if r.get("seq") == seq), None)
+        if idx is not None and best["up_to_seq"] > idx:
+            return best
+        return None
 
     def verify_all(self) -> dict:
         out = {}
         for n in self.nodes:
             out[f"node{n.node_id}"] = n.verify() if n.online else {"ok": None, "why": "OFFLINE"}
+            # checkpoint signature enforcement (2-of-3) — previously unchecked.
+            if n.online:
+                for cp in n.checkpoints:
+                    sigs = cp.get("sigs")
+                    if not sigs:
+                        out[f"node{n.node_id}"] = {
+                            "ok": False,
+                            "why": f"checkpoint up_to={cp.get('up_to_seq')} has no authority sigs"} \
+                            if out[f"node{n.node_id}"].get("ok") else out[f"node{n.node_id}"]
+                        break
+                    ok = self.authority.verify_checkpoint_with(
+                        {"root": cp["root"], "up_to_seq": cp["up_to_seq"], "sigs": sigs})
+                    if ok < 2:
+                        out[f"node{n.node_id}"] = {
+                            "ok": False,
+                            "why": f"checkpoint up_to={cp.get('up_to_seq')} sigs {ok}/2 → REJECTED"}
+                        break
         # cross-node equality
         h0 = [r["h"] for r in self.nodes[0].rows]
         for n in self.nodes[1:]:

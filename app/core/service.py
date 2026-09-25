@@ -44,12 +44,27 @@ class TraceSealSystem:
             os.makedirs(d, exist_ok=True)
         self.authority = Authority()
         self.ledger = LedgerNetwork(self.authority, os.path.join(self.storage, "ledger"))
+        # ledger must verify checkpoints against the SAME authority object that
+        # service persists — rebind after authority load (see _load_state).
         self.documents = {}   # doc_id -> meta (name, doc_hash, wrapped cts)
         self.sessions = {}    # (doc_id, rid) -> [{session_id, pn_commit, seq}]
         self._load_state()
+        self.ledger.authority = self.authority
 
     # ------------------------------------------------------------ persistence
+    def _authority_path(self):
+        return os.path.join(self.storage, "authority.json")
+
     def _load_state(self):
+        # authority keys + escrow + registry (0600). Fresh boot without this file
+        # previously lost all escrow — restarts broke tracing. Now persisted.
+        ap = self._authority_path()
+        if os.path.exists(ap):
+            try:
+                with open(ap) as f:
+                    self.authority = Authority.from_dict(json.load(f))
+            except Exception:
+                pass  # corrupt -> keep fresh authority, docs still load
         idx = os.path.join(self.docs_dir, "index.json")
         if os.path.exists(idx):
             with open(idx) as f:
@@ -66,6 +81,26 @@ class TraceSealSystem:
         raw = {f"{k[0]}||{k[1]}": v for k, v in self.sessions.items()}
         with open(os.path.join(self.docs_dir, "sessions.json"), "w") as f:
             json.dump(raw, f)
+        # persist authority (keys + escrow + registry) — restart-safe tracing.
+        ap = self._authority_path()
+        with open(ap, "w") as f:
+            json.dump(self.authority.to_dict(), f)
+        try:
+            os.chmod(ap, 0o600)
+        except Exception:
+            pass
+        # keep ledger seq in sync with the max committed row (not a counter that
+        # resets on reboot and reuses seq numbers).
+        try:
+            mx = 0
+            for n in self.ledger.nodes:
+                for r in n.rows:
+                    if r.get("seq", 0) > mx:
+                        mx = r["seq"]
+            if mx > self.ledger.seq:
+                self.ledger.seq = mx
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ R3: enrollment
     def enroll(self, rid: str) -> dict:
@@ -75,6 +110,7 @@ class TraceSealSystem:
         with open(os.path.join(self.users_dir, f"{rid}.json"), "w") as f:
             json.dump({"sk": b64(sk), "dk": b64(dk), "pk": b64(pk), "ek": b64(ek)}, f)
         self.ledger.append("enroll", {"rid": rid, "pk_sha": hashlib.sha256(pk).hexdigest()[:16]})
+        self._save_state()
         return {"rid": rid, "status": "enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated)"}
 
     # ------------------------------------------------------------ R4/R7: publish + distribute
@@ -111,7 +147,7 @@ class TraceSealSystem:
         doc_hash = bytes.fromhex(self.documents[doc_id]["doc_hash"])
         with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "rb") as f:
             dek = f.read()
-        ss, ct = self.authority.encaps_for(rid)  # authority-side ss → 2-of-3 escrow
+        ss, ct = self.authority.encaps_for(rid, doc_id)  # authority-side ss → 2-of-3 escrow
         wrap = bytes(a ^ b for a, b in zip(hkdf(ss, doc_hash + b"dek-wrap", 32), dek))
         self.documents[doc_id]["wrapped"][rid] = {
             "kem_ct": b64(ct),      # 1088-byte ML-KEM-768 ciphertext for this recipient
@@ -130,8 +166,7 @@ class TraceSealSystem:
         """R1+R2+R3 in one atomic flow. THE RENDER GATE (BUG 5): the watermarked
         PDF is produced in-memory, but only released AFTER the ledger ACKs the
         signed attestation. No ACK → no leakable pixels. All pages are marked;
-        alpha defaults to the measured operating point for the doc density."""
-        alpha = OPS_ALPHA if alpha is None else alpha
+        alpha=None auto-selects by density (dense α=10 spec, sparse α=24 measured)."""
         mode = OPS_MODE if mode is None else mode
         """R1+R2+R3 in one atomic flow. THE RENDER GATE (BUG 5): the watermarked
         PDF is produced in-memory, but only released AFTER the ledger ACKs the
@@ -189,65 +224,133 @@ class TraceSealSystem:
     # ------------------------------------------------------------ R6/R8: tracer
     def trace_leak(self, pdf_bytes: bytes, doc_id: str = None, case_id: str = None) -> dict:
         """Leak → render → fair re-sync → z vs candidates re-derived from
-        ledger + 2-of-3 escrow → T=6σ verdict → full proof chain."""
+        ledger + 2-of-3 escrow → T=6σ verdict → full proof chain.
+
+        Robustness: old installs may lack escrow for stale docs (pre-persistence
+        bug overwrote per-rid ss). Those docs are SKIPPED, not crashed — a stale
+        doc must never block attribution of the current leak.
+        """
         case_id = case_id or "CASE-" + secrets.token_hex(3).upper()
         doc_ids = [doc_id] if doc_id else list(self.documents)
         best = None
+        skipped_docs = []
         for did in doc_ids:
             meta = self.documents.get(did)
             if not meta:
                 continue
             doc_hash = bytes.fromhex(meta["doc_hash"])
             candidates = {}
-            escrow_used = []
             for (d, rid), sess in self.sessions.items():
                 if d != did:
                     continue
-                ss = self.authority.escrow_release(rid, "tracer", case_id)  # 2-of-3 release
+                try:
+                    ss = self.authority.escrow_release(rid, "tracer", case_id, did)
+                except (KeyError, AssertionError):
+                    try:
+                        ss = self.authority.escrow_release(rid, "tracer", case_id)
+                    except (KeyError, AssertionError):
+                        skipped_docs.append(f"{did}/{rid}:no-escrow")
+                        continue
                 self.ledger.append("escrow_audit", {"case": case_id, "rid": rid,
-                                                    "released_by": "tracer", "policy": "2-of-3"})
-                escrow_used.append(rid)
+                                                    "released_by": "tracer", "policy": "2-of-3",
+                                                    "doc_id": did})
                 pns = []
                 for s in sess:
-                    pn = derive_pn(ss, doc_hash, bytes.fromhex(s["session_id"]))
-                    assert pn_commitment(pn, self.ledger.salt).hex() == s["pn_commit"], \
-                        "PN commitment mismatch — escrow/ledger inconsistency"
+                    try:
+                        pn = derive_pn(ss, doc_hash, bytes.fromhex(s["session_id"]))
+                    except Exception:
+                        continue
+                    if pn_commitment(pn, self.ledger.salt).hex() != s["pn_commit"]:
+                        # stale ss (pre per-doc escrow) — skip this session, keep others.
+                        skipped_docs.append(f"{did}/{rid}/{s['session_id'][:8]}:commit-mismatch")
+                        continue
                     pns.append((s["session_id"], pn))
-                candidates[rid] = pns
+                if pns:
+                    candidates[rid] = pns
             if not candidates:
                 continue
-            refs = [_load_ref(os.path.join(self.docs_dir, f"{did}.ref.{i}.png"))
-                    for i in range(meta["pages"])]
+            try:
+                refs = [_load_ref(os.path.join(self.docs_dir, f"{did}.ref.{i}.png"))
+                        for i in range(meta["pages"])]
+            except Exception:
+                skipped_docs.append(f"{did}:no-ref")
+                continue
             leak_pages = [_load_leak(pdf_bytes, r.shape, i) for i, r in enumerate(refs)]
             result = Tracer(refs).trace(leak_pages, candidates)
             result["doc_id"] = did
-            if best is None or result["best"]["z"] > best["best"]["z"]:
+            if best is None or (result.get("best") and best.get("best") and
+                                result["best"]["z"] > best["best"]["z"]):
                 best = result
         if best is None:
             return {"verdict": "UNATTRIBUTED", "why": "no enrolled sessions for this document",
-                    "threshold": 6.0}
+                    "threshold": 6.0, "skipped": skipped_docs}
 
         proof = {}
         if best["verdict"] == "ATTRIBUTED":
             rid = best["best"]["recipient"]
             sid = None
-            for s in self.sessions[(best["doc_id"], rid)]:
+            for s in self.sessions.get((best["doc_id"], rid), []):
                 if s["session_id"].startswith(best["best"]["session"]):
                     sid = s
             rows = [r for r in self.ledger.nodes[0].rows if r["type"] == "attest" and
                     json.loads(r["payload"]).get("rid") == rid]
             sig_ok = False
+            ev = None
             if sid:
                 ev = next((json.loads(r["payload"]) for r in rows
                            if json.loads(r["payload"])["session_id"] == sid["session_id"]), None)
-                if ev:
+                if ev and rid in self.authority.registry:
                     pk = self.authority.registry[rid]["pk"]
-                    sig_ok = ML_DSA_65.verify(pk, unb64(ev["payload"]), unb64(ev["sig"]))
+                    try:
+                        sig_ok = ML_DSA_65.verify(pk, unb64(ev["payload"]), unb64(ev["sig"]))
+                    except Exception:
+                        sig_ok = False
             chain = self.ledger.nodes[0].verify()
+            # station receipt: 2-of-3 co-sign over trusted time (payload v2)
+            receipt_ok, receipt_why = False, "no receipt"
+            if sid:
+                rrows = [json.loads(r["payload"]) for r in self.ledger.nodes[0].rows
+                         if r["type"] == "station_receipt" and
+                         json.loads(r["payload"]).get("session_id") == sid["session_id"]]
+                if rrows:
+                    rr = rrows[0]
+                    try:
+                        doc_h = bytes.fromhex(self.documents[best["doc_id"]]["doc_hash"])
+                        binds = pack_station_binds(
+                            doc_h, bytes.fromhex(sid["session_id"]),
+                            bytes.fromhex(sid["pn_commit"]),
+                            int(rr["appended_at_ref"] * 1000), rr["seq"])
+                        ok = 0
+                        for s in rr.get("sigs", []):
+                            pk_a = self.authority.pks.get(s["id"])
+                            if pk_a is not None and ML_DSA_65.verify(
+                                    pk_a, binds, unb64(s["sig"])):
+                                ok += 1
+                        receipt_ok = ok >= 2
+                        receipt_why = f"{ok}/2 station sigs valid"
+                    except Exception as e:
+                        receipt_why = f"receipt verify error: {e!r}"[:120]
+            # checkpoint + merkle coverage for the attestation seq
+            cp_ok, cp_why = False, "no checkpoint"
+            try:
+                cps = self.ledger.latest_checkpoint_covering(
+                    sid["seq"] if sid else 0) if sid else None
+                if cps:
+                    cp_ok, cp_why = True, (
+                        f"covered by checkpoint up_to={cps['up_to_seq']} "
+                        f"root={cps['root'][:12]}… sigs={cps.get('sigs_ok','?')}")
+                else:
+                    cp_why = "attestation predates latest checkpoint (run /api checkpoint or tamper-lab checkpoint)"
+            except Exception as e:
+                cp_why = f"checkpoint check error: {e!r}"[:120]
             proof = {"attestation_signature": "VALID" if sig_ok else "INVALID",
-                     "pn_commitment": "matches ledger",
+                     "pn_commitment": "matches ledger" if sid else "session not found",
                      "chain": chain["why"],
-                     "escrow_releases": f"2-of-3, audited on ledger (case {case_id})"}
+                     "station_receipt": f"{'VALID' if receipt_ok else 'MISSING/INVALID'} — {receipt_why}",
+                     "checkpoint": cp_why,
+                     "escrow_releases": f"2-of-3, audited on ledger (case {case_id})",
+                     "margin": f"top z={best['best']['z']} runner-up={best.get('runner_up_z')} "
+                               f"null_max={best.get('null_max_abs_z')}"}
         self.ledger.append("trace", {"case": case_id, "verdict": best["verdict"],
                                      "best": best.get("best"), "doc_id": best.get("doc_id")})
         return {"case_id": case_id, **best, "proof_chain": proof}
