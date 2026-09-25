@@ -195,6 +195,7 @@
         <button class="danger" onclick="tamper('reorder')">Reorder rows</button>
         <button class="danger" onclick="tamper('truncate')">Truncate tail</button>
         <button class="danger" onclick="tamper('forged_checkpoint')">Forged checkpoint</button>
+        <button onclick="sealCheckpoint()">Seal 2-of-3 checkpoint</button>
         <button onclick="heal()">Quorum heal node0</button>
       </div>
       <div class="kv" style="margin-top:8px"><span>last attack result</span><b id="tamperOut">—</b></div>
@@ -336,6 +337,11 @@ async function heal(){
   const r = await api("/api/heal",{node:0});
   $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"ok":"bad";
   log(`♻ heal: ${r.why}`, r.ok?"g":"r"); refresh();
+}
+async function sealCheckpoint(){
+  const r = await api("/api/checkpoint",{});
+  $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"ok":"bad";
+  log(`⛓ checkpoint: ${r.why}`, r.ok?"c":"r"); refresh();
 }
 refresh(); log("TraceSeal command center online — post-quantum, air-gapped, 3-node ledger","c");
 </script>
