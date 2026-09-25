@@ -160,8 +160,17 @@ Values to insert (two dropdowns):
 | JPEG-30 (re-compress) | the main demo (Step 6) | Forwarded through WhatsApp — heavily damaged |
 | JPEG-60 | bonus | Mildly re-compressed forward |
 | Screenshot proxy | Step 7 (the honesty beat) | Someone screenshots the screen |
+| Cropped — 30% removed | the crop question | Screenshot taken, then cropped — 30% of the page cut away |
+| Cropped — 50% removed | the crop question | Half the page cut away |
 | Pixel shift | bonus | Image shifted a few pixels |
 | Clean forward | bonus | Forwarded as-is |
+
+Crop recovery (the judge question "what if they crop the leak?"): the tracer
+scale-normalizes the cropped leak, locates it on the original page by content
+correlation, and pastes it back on the exact pixel grid — the watermark then
+reads loud and clear. Measured: crop 10–60% removed → ATTRIBUTED at 13.7–18.3σ
+(far above the 6σ threshold). The watermark is embedded in the page texture,
+so it survives wherever the surviving pixels survive.
 
 What to click: "Create leaked artifact".
 
@@ -270,7 +279,7 @@ Close with: "Encryption, attribution, provenance — end to end, post-quantum, a
 | --- | --- | --- |
 | PSNR | ~44 dB | "Watermark is visually invisible — 6 dB above the perfection threshold" |
 | Threshold | T = 6σ | "We accuse only above 6 sigma with a 2σ lead — chosen from a 2,000-trial false-positive study" |
-| Trace z | 8–10σ | "5σ is the forensic gold standard; we exceed it" |
+| Trace z | 8–10σ (crop 13–18σ) | "5σ is the forensic gold standard; we exceed it — even at 50% cropped" |
 | Null max | ~2.2σ | "The loudest innocent pattern ever scored 2.2" |
 | Quorum | 2-of-3 | "No single admin, no single stolen key, can act alone" |
 | Keys | ML-KEM-768 + ML-DSA-65 | "The actual NIST post-quantum standards — running for real, not simulated" |

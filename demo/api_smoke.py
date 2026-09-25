@@ -60,6 +60,18 @@ t2 = call("/api/trace", {"leak_name": r["leak"]})
 check("screenshot → UNATTRIBUTED", t2["verdict"] == "UNATTRIBUTED",
       f"best z={t2['best']['z'] if t2.get('best') else '—'}σ")
 
+r = call("/api/leak", {"saved_as": saved, "attack": "crop30"})
+t3 = call("/api/trace", {"leak_name": r["leak"]})
+check("crop30 → ATTRIBUTED (crop recovery)",
+      t3["verdict"] == "ATTRIBUTED" and t3["best"]["recipient"] == "B",
+      f"z={t3['best']['z'] if t3.get('best') else '—'}σ")
+
+r = call("/api/leak", {"saved_as": saved, "attack": "crop50"})
+t4 = call("/api/trace", {"leak_name": r["leak"]})
+check("crop50 → ATTRIBUTED (crop recovery)",
+      t4["verdict"] == "ATTRIBUTED" and t4["best"]["recipient"] == "B",
+      f"z={t4['best']['z'] if t4.get('best') else '—'}σ")
+
 r = call("/api/tamper", {"kind": "delete", "node": 0})
 check("tamper delete caught", r["ok"] is True, r["why"][:70])
 r = call("/api/heal", {"node": 0})
