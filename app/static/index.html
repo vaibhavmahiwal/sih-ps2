@@ -3,366 +3,614 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>TraceSeal — Post-Quantum Leak Attribution</title>
+<title>TraceSeal — Leak Attribution, Made Simple</title>
 <style>
   :root{
-    --bg:#0a0f1c; --bg2:#0e1526; --panel:#121a2e; --panel2:#17203a;
-    --line:#22304f; --ink:#e8eefc; --mut:#8fa3c8; --dim:#5c6f94;
-    --cyan:#3fd0ff; --green:#2fe6a0; --red:#ff5d7a; --amber:#ffc24b; --violet:#9d7bff;
+    --bg:#f6f7fa; --card:#ffffff; --line:#e4e7ee; --ink:#1c2333; --mut:#5c6577; --dim:#8b93a5;
+    --brand:#1a5fd0; --brand-dark:#1448a0; --ok:#0d9464; --ok-bg:#e9f9f2; --ok-line:#bfe9d6;
+    --warn:#a06a00; --warn-bg:#fff7e6; --warn-line:#f0dca8;
+    --bad:#c22f4a; --bad-bg:#fdeeef; --bad-line:#f3c2ca;
+    --shadow:0 1px 2px rgba(20,30,60,.05), 0 8px 24px rgba(20,30,60,.06);
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
-       color:var(--ink);font:14px/1.5 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
-  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
-         background:linear-gradient(180deg,#0d1428,#0a0f1c);position:sticky;top:0;z-index:10}
-  header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
-         background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
-  header h1{font-size:15px;letter-spacing:.16em;color:var(--ink)}
-  header h1 b{color:var(--cyan);font-weight:600}
-  header .sub{color:var(--dim);font-size:10.5px;letter-spacing:.08em}
-  .pill{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:11px;color:var(--mut)}
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
-  .dot.red{background:var(--red);box-shadow:0 0 8px var(--red)}
-  main{max-width:1440px;margin:0 auto;padding:18px 22px 60px}
-  .grid{display:grid;grid-template-columns:340px 1fr 340px;gap:14px}
-  @media(max-width:1100px){.grid{grid-template-columns:1fr}}
-  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
-        border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
-  .card h2{font-size:11px;letter-spacing:.18em;color:var(--mut);text-transform:uppercase;
-           margin-bottom:10px;display:flex;align-items:center;gap:8px}
-  .card h2 .n{background:#1d2a4a;color:var(--cyan);border-radius:6px;padding:1px 7px;font-size:10px}
-  button{background:#16223f;color:var(--ink);border:1px solid #2c3e6b;border-radius:9px;
-         padding:8px 12px;font:inherit;font-size:12px;cursor:pointer;transition:.15s}
-  button:hover{border-color:var(--cyan);color:var(--cyan);transform:translateY(-1px)}
-  button.primary{background:linear-gradient(135deg,#0e4d66,#0a3450);border-color:#16657f}
-  button.primary:hover{border-color:var(--cyan)}
-  button.danger{background:#3a1220;border-color:#7c2740}
-  button.danger:hover{border-color:var(--red);color:var(--red)}
-  button:disabled{opacity:.4;cursor:not-allowed;transform:none}
-  input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
-         padding:8px 10px;font:inherit;font-size:12px;width:100%}
-  input:focus,select:focus{outline:none;border-color:var(--cyan)}
-  .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-  .row > *{flex:1}
-  .kv{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;color:var(--mut)}
-  .kv b{color:var(--ink);font-weight:500;text-align:right;word-break:break-all}
-  .kv b.ok{color:var(--green)} .kv b.bad{color:var(--red)} .kv b.warn{color:var(--amber)}
-  .nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
-  .node{border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;background:#0d1426}
-  .node .nid{font-size:10px;color:var(--dim);letter-spacing:.1em}
-  .node .nrows{font-size:18px;color:var(--cyan)}
-  .node.bad{border-color:#7c2740}
-  .node.bad .nrows{color:var(--red)}
-  .feed{max-height:420px;overflow:auto;font-size:11.5px}
-  .feed .ev{padding:7px 9px;border-bottom:1px dashed #1d2a48;display:flex;gap:8px;align-items:baseline}
-  .feed .ev .seq{color:var(--dim);min-width:34px}
-  .feed .ev .ty{min-width:104px}
-  .ty.attest{color:var(--cyan)} .ty.publish{color:var(--violet)} .ty.enroll{color:var(--green)}
-  .ty.distribute{color:var(--amber)} .ty.escrow_audit{color:var(--red)}
-  .ty.trace{color:#ff9d6b} .ty.station_receipt{color:#6bd2ff}
-  .verdict{border-radius:12px;padding:16px;text-align:center;margin:10px 0;border:1px solid}
-  .verdict.attr{border-color:#1f6f52;background:linear-gradient(180deg,#0b2b20,#0a1f1a)}
-  .verdict.unattr{border-color:#6b5a1f;background:linear-gradient(180deg,#2b250b,#1f1c0a)}
-  .verdict .big{font-size:21px;letter-spacing:.1em;font-weight:700}
-  .verdict.attr .big{color:var(--green)} .verdict.unattr .big{color:var(--amber)}
-  .verdict .small{color:var(--mut);font-size:11.5px;margin-top:6px}
-  .meter{height:8px;border-radius:6px;background:#0b1224;border:1px solid #22304f;overflow:hidden;margin:10px 0 4px}
-  .meter i{display:block;height:100%;background:linear-gradient(90deg,#2fe6a0,#3fd0ff);transition:width .6s}
-  .meter.hot i{background:linear-gradient(90deg,#ffc24b,#ff5d7a)}
-  .tscale{display:flex;justify-content:space-between;font-size:9.5px;color:var(--dim)}
-  table{width:100%;border-collapse:collapse;font-size:11px}
-  th{color:var(--dim);text-align:left;font-weight:500;padding:4px 6px;border-bottom:1px solid var(--line);letter-spacing:.08em}
-  td{padding:4px 6px;border-bottom:1px dashed #1a2742;color:var(--mut)}
-  td b{color:var(--ink);font-weight:500}
-  .rank{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;margin-top:4px;background:#0d1426;border:1px solid #1c2946}
-  .rank.top{border-color:#1f6f52;background:#0b2019}
-  .rank .who{min-width:110px;color:var(--ink)}
-  .rank .z{margin-left:auto;color:var(--cyan)}
-  .log{background:#080d1a;border:1px solid var(--line);border-radius:10px;padding:10px;height:190px;
-       overflow:auto;font-size:11px;color:#9fb4da}
-  .log div{padding:1px 0}
-  .log .t{color:var(--dim)} .log .g{color:var(--green)} .log .r{color:var(--red)} .log .c{color:var(--cyan)}
-  .hint{color:var(--dim);font-size:10.5px;margin-top:8px;line-height:1.5}
-  iframe{width:100%;height:420px;border:1px solid var(--line);border-radius:10px;background:#fff}
-  .split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  @media(max-width:900px){.split{grid-template-columns:1fr}}
-  .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .flash{animation:fl .5s} @keyframes fl{0%{background:#1d2a4a}100%{background:transparent}}
+  body{background:var(--bg);color:var(--ink);
+       font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       min-height:100vh}
+  /* ---------- header ---------- */
+  header{background:var(--card);border-bottom:1px solid var(--line);
+         padding:14px 24px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:10}
+  .logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#1a5fd0,#0d3d8f);
+        color:#fff;display:grid;place-items:center;font-size:19px}
+  header h1{font-size:17px;font-weight:700;letter-spacing:.01em}
+  header .tag{color:var(--mut);font-size:12.5px;margin-top:1px}
+  .spacer{flex:1}
+  .chip{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--mut);
+        background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:6px 12px}
+  .chip .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+  .chip.bad .dot{background:var(--bad)}
+  .chip.bad{color:var(--bad);border-color:var(--bad-line);background:var(--bad-bg)}
+  header a.eng{font-size:12.5px;color:var(--brand);text-decoration:none;font-weight:600;
+               border:1px solid var(--line);border-radius:99px;padding:6px 12px;background:var(--card)}
+  header a.eng:hover{border-color:var(--brand)}
+  /* ---------- layout ---------- */
+  main{max-width:860px;margin:0 auto;padding:28px 20px 90px}
+  .intro{background:linear-gradient(135deg,#123f8f,#1a5fd0);color:#fff;border-radius:16px;
+         padding:22px 26px;margin-bottom:26px;box-shadow:var(--shadow)}
+  .intro h2{font-size:19px;font-weight:700;margin-bottom:5px}
+  .intro p{font-size:13.5px;opacity:.92;max-width:640px}
+  /* ---------- steps ---------- */
+  .step{background:var(--card);border:1px solid var(--line);border-radius:16px;
+        padding:20px 22px;margin-bottom:16px;box-shadow:var(--shadow);
+        display:grid;grid-template-columns:44px 1fr;gap:16px;transition:opacity .25s}
+  .step.locked{opacity:.5}
+  .step .num{width:34px;height:34px;border-radius:50%;background:var(--bg);border:1.5px solid var(--line);
+             color:var(--mut);display:grid;place-items:center;font-weight:700;font-size:14.5px}
+  .step.done .num{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
+  .step.active .num{background:var(--brand);border-color:var(--brand);color:#fff}
+  .step h3{font-size:15.5px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .step .sub{color:var(--mut);font-size:13px;margin:2px 0 12px}
+  .badge{font-size:10.5px;font-weight:700;letter-spacing:.06em;border-radius:6px;padding:2px 8px}
+  .badge.done{background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line)}
+  .badge.lockb{background:var(--bg);color:var(--dim);border:1px solid var(--line)}
+  /* ---------- controls ---------- */
+  .btnrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button{font:inherit;font-size:13.5px;font-weight:600;border-radius:10px;cursor:pointer;
+         padding:9px 16px;border:1px solid var(--line);background:var(--card);color:var(--ink);transition:.15s}
+  button:hover{border-color:var(--brand);color:var(--brand)}
+  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  button.primary:hover{background:var(--brand-dark);color:#fff}
+  button.big{font-size:15px;padding:12px 26px;border-radius:12px}
+  button.ghost{border-style:dashed;color:var(--mut);font-weight:500}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button:disabled:hover{border-color:var(--line);color:var(--ink)}
+  button.primary:disabled:hover{background:var(--brand);color:#fff}
+  .person{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;
+          padding:9px 14px;font-weight:600;font-size:14px;background:var(--card);cursor:pointer;transition:.15s}
+  .person:hover{border-color:var(--brand)}
+  .person.added{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
+  input[type=text]{font:inherit;font-size:13.5px;padding:9px 12px;border:1px solid var(--line);
+                   border-radius:10px;width:130px}
+  input[type=text]:focus{outline:none;border-color:var(--brand)}
+  select{font:inherit;font-size:13.5px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;
+         background:var(--card);color:var(--ink);max-width:100%}
+  select:focus{outline:none;border-color:var(--brand)}
+  /* ---------- results ---------- */
+  .result{margin-top:14px;border-radius:12px;padding:13px 16px;font-size:13.5px;line-height:1.5}
+  .result.ok{background:var(--ok-bg);border:1px solid var(--ok-line)}
+  .result.ok b{color:var(--ok)}
+  .result.warn{background:var(--warn-bg);border:1px solid var(--warn-line)}
+  .result.warn b{color:var(--warn)}
+  .result.bad{background:var(--bad-bg);border:1px solid var(--bad-line)}
+  .result.bad b{color:var(--bad)}
+  .result.info{background:var(--bg);border:1px solid var(--line)}
+  .result .headline{font-size:15px;font-weight:700}
+  .verdict{border-radius:14px;padding:20px;margin-top:14px;border:1.5px solid;text-align:left}
+  .verdict.attr{background:var(--ok-bg);border-color:var(--ok-line)}
+  .verdict.unattr{background:var(--warn-bg);border-color:var(--warn-line)}
+  .verdict .emoji{font-size:26px}
+  .verdict .big{font-size:19px;font-weight:800;margin-top:4px}
+  .verdict.attr .big{color:var(--ok)} .verdict.unattr .big{color:var(--warn)}
+  .verdict .why{color:var(--mut);font-size:13.5px;margin-top:5px}
+  .bars{margin-top:14px}
+  .bar{display:grid;grid-template-columns:120px 1fr 60px;gap:10px;align-items:center;
+       font-size:12.5px;margin-top:6px}
+  .bar .track{height:9px;border-radius:6px;background:var(--bg);border:1px solid var(--line);overflow:hidden}
+  .bar .fill{height:100%;background:linear-gradient(90deg,#1a5fd0,#4d94ff);border-radius:6px}
+  .bar.top .fill{background:linear-gradient(90deg,#0d9464,#3fd0a0)}
+  .bar .who{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar .sig{text-align:right;color:var(--mut);font-variant-numeric:tabular-nums}
+  /* ---------- details ---------- */
+  details{margin-top:12px}
+  summary{cursor:pointer;font-size:12.5px;color:var(--brand);font-weight:600;user-select:none}
+  summary:hover{text-decoration:underline}
+  .tech{margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:10px;
+        padding:11px 14px;font-size:12.5px;color:var(--mut)}
+  .tech b{color:var(--ink);font-weight:600}
+  .tech table{width:100%;border-collapse:collapse;margin-top:6px}
+  .tech td{padding:3px 6px;border-bottom:1px dashed var(--line);vertical-align:top}
+  .tech td:first-child{color:var(--dim);white-space:nowrap;width:150px}
+  /* ---------- advanced ---------- */
+  .advanced{margin-top:30px}
+  .advanced>summary{font-size:14px;color:var(--mut);font-weight:700}
+  .advgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+  @media(max-width:760px){.advgrid{grid-template-columns:1fr}}
+  .advcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
+  .advcard h4{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.08em;margin-bottom:10px}
+  .feed{max-height:260px;overflow:auto;font-size:12px}
+  .feed .ev{display:flex;gap:8px;padding:5px 4px;border-bottom:1px dashed var(--line)}
+  .feed .seq{color:var(--dim);min-width:36px;font-variant-numeric:tabular-nums}
+  .feed .ty{min-width:110px;font-weight:600}
+  .ty.publish{color:#7a4fd0}.ty.enroll{color:var(--ok)}.ty.distribute{color:var(--warn)}
+  .ty.attest{color:var(--brand)}.ty.station_receipt{color:#0d7fa6}.ty.escrow_audit{color:var(--bad)}
+  .ty.trace{color:#c2560d}
+  .nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+  .node{border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;background:var(--bg)}
+  .node .nid{font-size:10.5px;color:var(--dim);letter-spacing:.08em}
+  .node .nrows{font-size:17px;font-weight:700;color:var(--brand)}
+  .node.bad{border-color:var(--bad-line);background:var(--bad-bg)}
+  .node.bad .nrows{color:var(--bad)}
+  .kv{display:flex;justify-content:space-between;font-size:12.5px;color:var(--mut);padding:3px 0}
+  .kv b{color:var(--ink);font-weight:600;text-align:right}
+  .kv b.ok{color:var(--ok)} .kv b.bad{color:var(--bad)}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;
+         border-radius:12px;padding:11px 20px;font-size:13.5px;box-shadow:0 8px 30px rgba(0,0,0,.25);
+         opacity:0;pointer-events:none;transition:.3s;z-index:50;max-width:80vw}
+  .toast.show{opacity:1}
+  .hint{color:var(--dim);font-size:12px;margin-top:10px}
+  .lockedmsg{font-size:12.5px;color:var(--dim);font-style:italic}
 </style>
 </head>
 <body>
+
 <header>
   <div class="logo">⛨</div>
   <div>
-    <h1>TRACE<b>SEAL</b> · Command Center</h1>
-    <div class="sub">SIH 2026 · SIH26237 · MoD — post-quantum leak attribution · v3.1</div>
+    <h1>TraceSeal</h1>
+    <div class="tag">Post-quantum leak attribution · every copy is traceable, every record is tamper-proof</div>
   </div>
-  <div class="pill"><span class="dot" id="netdot"></span><span id="netlabel">3-node ledger · live</span></div>
+  <div class="spacer"></div>
+  <div class="chip" id="sysChip"><span class="dot"></span><span id="sysText">connecting…</span></div>
+  <a class="eng" href="/static/engineer.html">Engineer view</a>
 </header>
 
 <main>
-<div class="grid">
-  <!-- ================= LEFT: pipeline ================= -->
-  <div>
-    <div class="card">
-      <h2><span class="n">1</span> Authority · Enroll & Publish</h2>
-      <div class="row"><input id="rid" placeholder="recipient id (e.g. B)" value="B"/></div>
-      <div class="row">
-        <button class="primary" onclick="enroll()">Enroll (ML-DSA-65 + ML-KEM-768)</button>
-      </div>
-      <div class="row">
-        <label class="btns" style="flex:1">
-          <input type="file" id="pdffile" accept="application/pdf" style="display:none"/>
-          <button onclick="document.getElementById('pdffile').click()">Upload classified PDF…</button>
-          <button class="primary" onclick="loadDemoPdf()">Load demo brief</button>
+  <div class="intro">
+    <h2>Send a secret document. Catch the leaker. Prove it.</h2>
+    <p>Follow the six steps below, top to bottom. Each step unlocks the next. No cryptography knowledge
+       needed — the technical detail is tucked under "What happened underneath" in every step.</p>
+  </div>
+
+  <!-- ============ STEP 1 ============ -->
+  <section class="step" id="st1">
+    <div class="num">1</div>
+    <div>
+      <h3>Add a document to protect <span class="badge" id="b1"></span></h3>
+      <div class="sub">It gets encrypted immediately, and its fingerprint is written to a tamper-proof ledger.</div>
+      <div class="btnrow">
+        <button class="primary" onclick="addDemoDoc()">Add sample classified brief</button>
+        <label style="position:relative;overflow:hidden">
+          <button class="ghost" style="pointer-events:none">…or upload your own PDF</button>
+          <input type="file" id="pdfFile" accept="application/pdf"
+                 style="position:absolute;inset:0;opacity:0;cursor:pointer" onchange="uploadPdf(this)"/>
         </label>
       </div>
-      <div class="hint">Real FIPS 203/204 keygen per recipient · AES-256-GCM content · one ciphertext for all.</div>
+      <div id="r1"></div>
+      <details id="d1" style="display:none"><summary>What happened underneath</summary>
+        <div class="tech" id="t1"></div>
+      </details>
     </div>
+  </section>
 
-    <div class="card">
-      <h2><span class="n">2</span> Distribute (KEM wrap + 2-of-3 escrow)</h2>
-      <div id="distList" class="hint">publish a document first…</div>
-      <div class="row" id="distBtns"></div>
-    </div>
-
-    <div class="card">
-      <h2><span class="n">3</span> Recipient Decrypt · Render Gate</h2>
-      <div class="row">
-        <select id="decDoc"></select><select id="decRid"></select>
-        <button class="primary" onclick="decrypt()">Decrypt + Watermark</button>
+  <!-- ============ STEP 2 ============ -->
+  <section class="step locked" id="st2">
+    <div class="num">2</div>
+    <div>
+      <h3>Add the people who will receive it <span class="badge" id="b2"></span></h3>
+      <div class="sub">Each person gets their own unforgeable cryptographic identity, created right now.</div>
+      <div class="btnrow" id="peopleRow">
+        <span class="person" data-who="A" onclick="enroll('A')">＋ A</span>
+        <span class="person" data-who="B" onclick="enroll('B')">＋ B</span>
+        <span class="person" data-who="C" onclick="enroll('C')">＋ C</span>
+        <input type="text" id="customRid" placeholder="or a name…" maxlength="16"/>
+        <button onclick="enrollCustom()">Add</button>
       </div>
-      <div id="lastCopy" class="hint">no copies yet — every copy gets a fresh session watermark,
-        released ONLY after the ledger ACKs the signed attestation.</div>
+      <div id="r2"></div>
+      <details id="d2" style="display:none"><summary>What happened underneath</summary>
+        <div class="tech">Each recipient received <b>real NIST post-quantum keypairs</b>, generated live:
+        <b>ML-DSA-65</b> (signing) and <b>ML-KEM-768</b> (encryption). Private keys stay with the person;
+        only public keys are registered. These are the actual FIPS 203/204 algorithms — not a simulation.</div>
+      </details>
     </div>
+  </section>
 
-    <div class="card">
-      <h2><span class="n">4</span> Leak Simulation</h2>
-      <div class="row">
-        <select id="copySel"></select>
-        <select id="attack">
-          <option value="jpeg30">JPEG-30 (re-compress)</option>
-          <option value="jpeg60">JPEG-60 (re-compress)</option>
-          <option value="screenshot">Screenshot proxy (0.55×)</option>
-          <option value="shift">Pixel shift (5,7)</option>
-          <option value="clean">Clean forward</option>
+  <!-- ============ STEP 3 ============ -->
+  <section class="step locked" id="st3">
+    <div class="num">3</div>
+    <div>
+      <h3>Give one person access <span class="badge" id="b3"></span></h3>
+      <div class="sub" id="s3">Who is allowed to open the document?</div>
+      <div class="btnrow" id="accessRow"></div>
+      <div id="r3"></div>
+      <details id="d3" style="display:none"><summary>What happened underneath</summary>
+        <div class="tech" id="t3"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============ STEP 4 ============ -->
+  <section class="step locked" id="st4">
+    <div class="num">4</div>
+    <div>
+      <h3>Create a protected copy <span class="badge" id="b4"></span></h3>
+      <div class="sub">The person opens the document — and an invisible, unique watermark is sealed into their copy.</div>
+      <div class="btnrow">
+        <select id="copyWho"></select>
+        <button class="primary" onclick="createCopy()">Create the copy</button>
+      </div>
+      <div id="r4"></div>
+      <details id="d4" style="display:none"><summary>What happened underneath</summary>
+        <div class="tech" id="t4"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============ STEP 5 ============ -->
+  <section class="step locked" id="st5">
+    <div class="num">5</div>
+    <div>
+      <h3>Simulate a leak <span class="badge" id="b5"></span></h3>
+      <div class="sub">Play the insider: one copy escapes, damaged the way real leaks are.</div>
+      <div class="btnrow">
+        <select id="leakWhat"></select>
+        <select id="leakHow">
+          <option value="jpeg30">Forwarded &amp; recompressed (WhatsApp-style)</option>
+          <option value="screenshot">Screenshot of the screen</option>
+          <option value="jpeg60">Lightly recompressed</option>
+          <option value="shift">Pixel-shifted</option>
+          <option value="clean">Forwarded unchanged</option>
         </select>
+        <button class="primary" onclick="leak()">Leak it</button>
       </div>
-      <div class="row"><button class="primary" onclick="leak()">Create leaked artifact</button></div>
-      <div class="hint">Leaks stay PDF-container — rendered back on the exact reference grid, like a real forwarded file.</div>
+      <div id="r5"></div>
+      <details id="d5" style="display:none"><summary>What happened underneath</summary>
+        <div class="tech">The leaked artifact stays a PDF container, so the tracer can re-render it on the exact
+        reference pixel grid — the realistic "recipient exported / forwarded the file" channel.</div>
+      </details>
     </div>
-  </div>
+  </section>
 
-  <!-- ================= CENTER: tracer + verdict ================= -->
-  <div>
-    <div class="card">
-      <h2><span class="n">5</span> Forensic Tracer — fair re-sync · T = 6σ</h2>
-      <div class="row">
-        <select id="leakSel"></select>
-        <button class="primary" onclick="trace()">RUN TRACE</button>
+  <!-- ============ STEP 6 ============ -->
+  <section class="step locked" id="st6">
+    <div class="num">6</div>
+    <div>
+      <h3>Find the leaker <span class="badge" id="b6"></span></h3>
+      <div class="sub">Upload any leaked copy here — the system tells you who leaked it, with proof.</div>
+      <div class="btnrow">
+        <select id="traceWhat"></select>
+        <button class="primary big" onclick="trace()">Find the leaker</button>
       </div>
-      <div id="verdict" class="verdict unattr" style="display:none">
-        <div class="big" id="vBig">—</div>
-        <div class="small" id="vSmall"></div>
-        <div class="meter" id="vMeterWrap"><i id="vMeter" style="width:0%"></i></div>
-        <div class="tscale"><span>0σ</span><span>T = 6σ</span><span id="vZ2">—</span></div>
+      <div id="r6"></div>
+      <details id="d6" style="display:none"><summary>The full proof chain</summary>
+        <div class="tech" id="t6"></div>
+      </details>
+      <div class="hint" id="honestHint" style="display:none">
+        💡 Try the honesty test: simulate a <b>screenshot</b> leak (Step 5) and trace it — the system will
+        refuse to accuse anyone when evidence is too weak.</div>
+    </div>
+  </section>
+
+  <!-- ============ ADVANCED ============ -->
+  <details class="advanced">
+    <summary>Advanced — ledger &amp; attack lab</summary>
+    <div class="advgrid">
+      <div class="advcard">
+        <h4>3-node ledger · live</h4>
+        <div class="nodes" id="nodes"></div>
+        <div class="kv"><span>chain + merkle + checkpoint signatures</span><b id="verifyLine">…</b></div>
+        <div class="feed" id="feed"></div>
       </div>
-      <div id="proof" class="hint"></div>
-      <div id="ranking"></div>
-    </div>
-
-    <div class="card">
-      <h2>Leaked artifacts</h2>
-      <div id="leakTable" class="hint">none yet</div>
-    </div>
-  </div>
-
-  <!-- ================= RIGHT: ledger + lab ================= -->
-  <div>
-    <div class="card">
-      <h2><span class="n">6</span> Ledger — 3-node quorum</h2>
-      <div class="nodes" id="nodes"></div>
-      <div class="kv"><span>chain + merkle verify</span><b id="verifyLine">…</b></div>
-      <div class="feed" id="feed"></div>
-      <div class="hint">append → quorum ack (≥2/3) → station time · checkpoints 2-of-3 signed · escrow access audited on-chain</div>
-    </div>
-
-    <div class="card">
-      <h2><span class="n">7</span> Evil-Admin Attack Lab</h2>
-      <div class="btns">
-        <button class="danger" onclick="tamper('delete')">Delete row</button>
-        <button class="danger" onclick="tamper('edit')">Edit payload</button>
-        <button class="danger" onclick="tamper('reorder')">Reorder rows</button>
-        <button class="danger" onclick="tamper('truncate')">Truncate tail</button>
-        <button class="danger" onclick="tamper('forged_checkpoint')">Forged checkpoint</button>
-        <button onclick="sealCheckpoint()">Seal 2-of-3 checkpoint</button>
-        <button onclick="heal()">Quorum heal node0</button>
+      <div class="advcard">
+        <h4>Evil-admin attack lab</h4>
+        <div class="btnrow">
+          <button onclick="tamper('delete')">Corrupt the ledger</button>
+          <button onclick="heal()">Repair from the other 2 nodes</button>
+        </div>
+        <div class="btnrow" style="margin-top:8px">
+          <button onclick="tamper('forged_checkpoint')">Forge a checkpoint (stolen key)</button>
+          <button onclick="sealCheckpoint()">Seal a 2-of-3 checkpoint</button>
+        </div>
+        <div id="rAdv" style="margin-top:12px"></div>
       </div>
-      <div class="kv" style="margin-top:8px"><span>last attack result</span><b id="tamperOut">—</b></div>
-      <div class="hint">Watch the chain break at the exact row — then heal from the other two nodes.</div>
     </div>
-
-    <div class="card">
-      <h2>Console</h2>
-      <div class="log" id="log"></div>
-    </div>
-  </div>
-</div>
+  </details>
 </main>
 
+<div class="toast" id="toast"></div>
+
 <script>
-let COPIES = [], LEAKS = [], DOCS = [];
+"use strict";
 const $ = id => document.getElementById(id);
-function log(msg, cls=""){ const d=document.createElement("div"); if(cls)d.className=cls;
-  d.innerHTML=`<span class="t">[${new Date().toLocaleTimeString()}]</span> ${msg}`; $("log").prepend(d); }
+const DOC = {};           // doc_id -> meta
+let currentDoc = null;    // doc id used by the guided flow
+const ADDED = new Set();  // enrolled recipients
+const state = {doc:false, people:false, access:false, copy:false, leak:false, trace:false};
+
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("show"), 3800); }
+
 async function api(path, body, isForm){
-  const opt = isForm ? {method:"POST", body} : {method:"POST", headers:{"Content-Type":"application/json"},
-             body: body?JSON.stringify(body):undefined};
+  const opt = isForm ? {method:"POST", body} :
+    {method:"POST", headers:{"Content-Type":"application/json"}, body: body?JSON.stringify(body):undefined};
   const r = await fetch(path, opt);
-  const j = await r.json().catch(()=>({error:"bad json"}));
-  if(!r.ok){ log(`✗ ${path}: ${j.error||r.status}`, "r"); throw j; }
+  const j = await r.json().catch(()=>({error:"bad response"}));
+  if(!r.ok){ toast("⚠ " + (j.detail || j.error || r.status)); throw j; }
   return j;
 }
+
+/* ---------------- status / refresh ---------------- */
 async function refresh(){
   const st = await fetch("/api/status").then(r=>r.json());
-  $("nodes").innerHTML = Object.entries(st.ledger).map(([k,v])=>
-    `<div class="node ${v.online&&st.verify[k]?.ok?'':'bad'}"><div class="nid">${k.toUpperCase()}</div>
-     <div class="nrows">${v.rows}</div><div class="nid">${v.checkpoints} ckpt</div></div>`).join("");
-  const allok = Object.entries(st.verify).filter(([k])=>k.startsWith("node")).every(([,v])=>v.ok===true);
-  $("verifyLine").textContent = allok ? "ALL NODES OK" : "DIVERGENCE / TAMPER";
-  $("verifyLine").className = allok ? "ok" : "bad";
-  $("netdot").className = "dot"+(allok?"":" red");
-  $("netlabel").textContent = allok? "3-node ledger · quorum OK" : "ledger tampered — heal!";
-  const rows = await fetch("/api/rows?limit=40").then(r=>r.json());
-  $("feed").innerHTML = rows.rows.map(r=>
-    `<div class="ev"><span class="seq">#${r.seq}</span><span class="ty ${r.type}">${r.type}</span>
-     <span style="color:var(--dim)">${new Date(r.ts*1000).toLocaleTimeString()}</span></div>`).join("");
-  DOCS = Object.entries(st.documents?{}:{}); // docs come from below
-  await refreshDocs(st);
+  (st.doc_list||[]).forEach(d=>DOC[d.doc_id]=d);
+  if(!currentDoc && st.doc_list && st.doc_list.length) currentDoc = st.doc_list[0].doc_id;
+  (st.enrolled||[]).forEach(r=>ADDED.add(r));
+  rebuildCopies(st.copies||[]);
+  rebuildLeaks(st.leaks||[]);
+  updateAdvanced(st);
+  computeState();
 }
-async function refreshDocs(st){
-  // server is the source of truth — lists survive page refreshes
-  const docs = st.doc_list || [];
-  // decrypt dropdown: ONLY documents with at least one wrapped recipient.
-  // (selecting an undistributed doc was a guaranteed 404 — now impossible.)
-  const dec = $("decDoc");
-  const openable = docs.filter(d => (d.wrapped||[]).length > 0);
-  const prevDoc = dec.value;
-  dec.innerHTML = openable.length
-    ? openable.map(d=>`<option value="${d.doc_id}">${d.doc_id} · ${d.name} — access: ${d.wrapped.join(", ")}</option>`).join("")
-    : `<option value=''>— distribute a document first —</option>`;
-  if (openable.some(d=>d.doc_id===prevDoc)) dec.value = prevDoc;
-  $("decRid").innerHTML = (st.enrolled||[]).map(r=>`<option>${r}</option>`).join("");
-  // distribute area: one labeled row per document
-  $("distList").innerHTML = docs.length? "" : "publish a document first…";
-  $("distBtns").innerHTML = "";
-  docs.forEach(d=>{
-    const div=document.createElement("div"); div.className="hint"; div.style.marginTop="6px";
-    div.innerHTML=`<b style="color:var(--ink)">${d.doc_id}</b> <span style="color:var(--dim)">${d.doc_hash}</span>
-      — access: ${d.wrapped.join(", ")||"none"}`;
-    $("distList").appendChild(div);
-    const row=document.createElement("div"); row.className="row";
-    (st.enrolled||[]).filter(r=>!d.wrapped.includes(r)).forEach(rid=>{
-      const b=document.createElement("button"); b.textContent=`${d.doc_id} → ${rid}`;
-      b.onclick=()=>api("/api/distribute",{doc_id:d.doc_id,rid}).then(x=>{log(`✓ KEM wrap + escrow for ${rid} on ${d.doc_id}`, "g");refresh()});
-      row.appendChild(b);
-    });
-    if(row.children.length) $("distBtns").appendChild(row);
-  });
-  // recipient copies — rebuilt from disk every refresh
-  COPIES = (st.copies||[]).map(f=>{
-    const p = f.slice(0,-4).split("_");
-    const sess = p.pop(), docid = p.pop(), rid = p.join("_");
-    return {file:f, label:`${rid} · ${docid} · session ${sess}`};
-  });
-  $("copySel").innerHTML = COPIES.map(c=>`<option value="${c.file}">${c.label}</option>`).join("")
-    || "<option value=''>— decrypt a document first —</option>";
-  // leaked artifacts — rebuilt from disk every refresh
-  const prevLeak = $("leakSel").value||"";
-  LEAKS = (st.leaks||[]).map(f=>({name:f}));
-  $("leakSel").innerHTML = LEAKS.map(l=>`<option value="${l.name}">${l.name}</option>`).join("")
-    || "<option value=''>— no leaks yet —</option>";
-  if (LEAKS.some(l=>l.name===prevLeak)) $("leakSel").value = prevLeak;
-  $("leakTable").innerHTML = LEAKS.length? `<table><tr><th>artifact</th><th></th></tr>`+
-    LEAKS.map((l,i)=>`<tr><td><b>${l.name}</b></td><td><button onclick="viewLeak(${i})">view</button></td></tr>`).join("")+
-    `</table>` : "none yet";
-}
-function refreshStatusExtra(st){}
 
-async function enroll(){
-  const rid = $("rid").value.trim().toUpperCase(); if(!rid) return;
-  const r = await api("/api/enroll",{rid});
-  log(`✓ ${rid} enrolled — real ML-DSA-65 + ML-KEM-768 keypairs`, "g"); refresh();
+/* ---------------- state machine ---------------- */
+function setBadge(id, done, locked){
+  const b = $(id); b.className = "badge " + (done?"done":(locked?"lockb":""));
+  b.textContent = done ? "✓ done" : (locked ? "locked" : "");
 }
-async function upload(){
-  const f = $("pdffile").files[0]; if(!f) return;
+function computeState(){
+  const s = state;
+  setBadge("b1", s.doc, false);
+  setBadge("b2", s.people, !s.doc);
+  setBadge("b3", s.access, !s.people);
+  setBadge("b4", s.copy, !s.access);
+  setBadge("b5", s.leak, !s.copy);
+  setBadge("b6", s.trace, !s.leak);
+  [["st1",s.doc],["st2",s.people],["st3",s.access],["st4",s.copy],["st5",s.leak],["st6",s.trace]]
+    .forEach(([id,done])=>{ const el=$(id);
+      el.classList.toggle("done", done);
+      el.classList.toggle("locked", !done && id!=="st1" &&
+        !(id==="st2"&&s.doc) && !(id==="st3"&&s.people) &&
+        !(id==="st4"&&s.access) && !(id==="st5"&&s.copy) && !(id==="st6"&&s.leak));
+    });
+  $("st2").classList.toggle("locked", !s.doc);
+  $("st3").classList.toggle("locked", !s.people);
+  $("st4").classList.toggle("locked", !s.access);
+  $("st5").classList.toggle("locked", !s.copy);
+  $("st6").classList.toggle("locked", !s.leak);
+  $("customRid").disabled = !s.doc;
+  renderAccessRow();
+}
+
+/* ---------------- step 1: document ---------------- */
+function markDoc(r, note){
+  currentDoc = r.doc_id; state.doc = true;
+  $("r1").innerHTML = `<div class="result ok"><b>✓ Protected.</b> Document <b>${r.doc_id}</b> is now
+    encrypted, and its fingerprint is recorded on the 3-node ledger.${note?" "+note:""}</div>`;
+  $("d1").style.display="block";
+  $("t1").innerHTML = `<b>AES-256-GCM</b> — the document is encrypted with a fresh random key.<br>
+    <b>At-rest hardening</b> — that key never touches disk unsealed; it is sealed under the authority's ML-KEM-768 key.<br>
+    <b>Ledger</b> — fingerprint <b>${r.doc_hash}</b> appended with quorum ack (≥2 of 3 nodes).`;
+  computeState();
+}
+async function addDemoDoc(){
+  try{
+    const r = await api("/api/upload_demo");
+    markDoc(r, r.note ? "(reused the already-published brief — no duplicates)" : "");
+    toast("Sample brief protected as " + r.doc_id);
+  }catch(e){}
+}
+async function uploadPdf(input){
+  const f = input.files[0]; if(!f) return;
   const fd = new FormData(); fd.append("file", f); fd.append("name", f.name);
-  const r = await api("/api/upload", fd, true);
-  log(`✓ published ${f.name} → ${r.doc_id} (${r.aes})`, "c"); refresh();
+  try{
+    const r = await api("/api/upload", fd, true);
+    markDoc(r, "");
+    toast("Your PDF is protected as " + r.doc_id);
+  }catch(e){}
+  input.value = "";
 }
-$("pdffile").onchange = upload;
-async function loadDemoPdf(){
-  const r = await api("/api/upload_demo", {}, false).catch(async e=>{
-    // fallback: synthesize client-side? server route exists; just log
-    log("✗ demo pdf route failed", "r"); throw e;});
-  log(`✓ demo brief published → ${r.doc_id} (${r.doc_hash})`, "c"); refresh();
+
+/* ---------------- step 2: people ---------------- */
+async function enroll(rid){
+  if(!state.doc){ toast("Add a document first (Step 1)"); return; }
+  if(ADDED.has(rid)){ toast(rid + " is already added"); return; }
+  try{
+    await api("/api/enroll", {rid});
+    ADDED.add(rid);
+    [...$("peopleRow").querySelectorAll(".person")].forEach(p=>{
+      const who = p.dataset.who;
+      p.classList.toggle("added", ADDED.has(who));
+      p.innerHTML = ADDED.has(who) ? "✓ " + who : "＋ " + who;
+    });
+    $("r2").innerHTML = `<div class="result ok"><b>✓ ${rid} added.</b>
+      They now have a cryptographic identity nobody can forge.</div>`;
+    state.people = ADDED.size >= 1;
+    if(ADDED.size>=1) $("d2").style.display = "block";
+    computeState();
+  }catch(e){}
 }
-async function decrypt(){
-  const doc = $("decDoc").value, rid = $("decRid").value; if(!doc||!rid) return;
-  log(`⏳ ${rid} decrypting ${doc} — ML-KEM decaps → PN derive → embed → sign → ACK gate…`);
-  const r = await api("/api/decrypt",{doc_id:doc, rid});
-  $("lastCopy").innerHTML = `<b style="color:var(--green)">GATE ${r.render_gate}</b><br>
-    session <b>${r.session_id.slice(0,8)}</b> · PN-commit ${r.pn_commit} ·
-    <b>${r.watermark.psnr_db} dB</b> · ${r.watermark.cells} cells · ${r.watermark.mode} α=${r.watermark.alpha}
-    · pages ${r.watermark.pages_marked}`;
-  log(`✓ copy released: ${r.saved_as}`, "g"); refresh();
+function enrollCustom(){
+  const rid = ($("customRid").value||"").trim().toUpperCase().slice(0,16);
+  if(!rid) return;
+  $("customRid").value = "";
+  enroll(rid);
+}
+
+/* ---------------- step 3: access ---------------- */
+function renderAccessRow(){
+  const row = $("accessRow"); row.innerHTML = "";
+  if(!state.doc || !ADDED.size){ $("s3").textContent = "Add the document and the people first."; return; }
+  $("s3").textContent = "Who is allowed to open " + currentDoc + "?";
+  const meta = DOC[currentDoc] || {wrapped:[]};
+  const wrapped = new Set(meta.wrapped||[]);
+  [...ADDED].forEach(rid=>{
+    const b = document.createElement("button");
+    if(wrapped.has(rid)){ b.textContent = "✓ " + rid + " has access"; b.disabled = true; }
+    else { b.textContent = "Give access to " + rid;
+      b.onclick = async ()=>{
+        try{
+          const r = await api("/api/distribute", {doc_id: currentDoc, rid});
+          $("r3").innerHTML = `<div class="result ok"><b>✓ ${rid} can now open the document.</b>
+            Nobody else can.</div>`;
+          $("d3").style.display = "block";
+          $("t3").innerHTML = `<b>Envelope encryption</b> — ${r.dek}<br>
+            <b>Escrow</b> — ${r.escrow}: recovering it needs 2 of 3 authorities together — one alone can do nothing.<br>
+            <b>At rest</b> — the document's key on disk is sealed ciphertext, not a usable key.`;
+          state.access = true;
+          await refresh();
+        }catch(e){}
+      };
+    }
+    row.appendChild(b);
+  });
+}
+
+/* ---------------- step 4: copy ---------------- */
+function rebuildCopies(copies){
+  const sel = $("copyWho");
+  const prev = sel.value;
+  sel.innerHTML = copies.length
+    ? copies.map(f=>`<option value="${f}">${f.split("_")[0]} · copy ${f.slice(-12,-4)}</option>`).join("")
+    : `<option value="">— no copies yet —</option>`;
+  if([...sel.options].some(o=>o.value===prev)) sel.value = prev;
+}
+async function createCopy(){
+  const f = $("copyWho").value; if(!f) return;
+  const rid = f.split("_")[0];
+  $("r4").innerHTML = `<div class="result info">⏳ decrypting, watermarking, signing, waiting for the ledger…</div>`;
+  try{
+    const d = await api("/api/decrypt", {doc_id: currentDoc, rid});
+    const docId = d.doc_id;
+    $("r4").innerHTML = `<div class="result ok"><b>✓ Copy ready for ${rid}.</b>
+      An invisible watermark unique to ${rid} is sealed inside (undetectable — quality ${d.watermark.psnr_db} dB,
+      where anything above 38 dB looks perfect). The file was released <b>only after</b> the ledger verified
+      ${rid}'s signed receipt.</div>`;
+    $("d4").style.display = "block";
+    $("t4").innerHTML = `<table>
+      <tr><td>session</td><td><b>${d.session_id.slice(0,16)}…</b> — decrypt again and the watermark changes (unique per copy)</td></tr>
+      <tr><td>watermark commit</td><td>${d.pn_commit} — a fingerprint of the pattern, stored before embedding</td></tr>
+      <tr><td>strength</td><td>${d.watermark.mode} α=${d.watermark.alpha} — auto-picked for this document's texture${d.alpha_select? " ("+d.alpha_select+")":""}</td></tr>
+      <tr><td>coverage</td><td>${d.watermark.cells} cells across pages ${JSON.stringify(d.watermark.pages_marked)}</td></tr>
+      <tr><td>render gate</td><td>${d.render_gate}</td></tr>
+      <tr><td>envelope</td><td>${d.envelope||"ML-KEM-768"}</td></tr></table>`;
+    state.copy = true;
+    state.access = true; state.people = true; state.doc = true;
+    await refresh();
+  }catch(e){
+    $("r4").innerHTML = "";
+  }
+}
+
+/* ---------------- step 5: leak ---------------- */
+function rebuildLeaks(leaks){
+  const sel = $("traceWhat");
+  const prev = sel.value;
+  sel.innerHTML = leaks.length
+    ? leaks.map((f,i)=>`<option value="${f}">Leaked file ${i+1} · ${f.includes("screenshot")?"screenshot":f.includes("jpeg")?"recompressed":f.includes("shift")?"shifted":"forwarded"}</option>`).join("")
+    : `<option value="">— no leaks yet —</option>`;
+  if([...sel.options].some(o=>o.value===prev)) sel.value = prev;
 }
 async function leak(){
-  const saved = $("copySel").value, attack = $("attack").value; if(!saved) return;
-  const r = await api("/api/leak",{saved_as:saved, attack});
-  log(`⚠ leaked artifact: ${r.leak}`, "r"); refresh();
+  const f = $("copyWho").value, how = $("leakHow").value;
+  if(!f){ toast("Create a copy first (Step 4)"); return; }
+  try{
+    const r = await api("/api/leak", {saved_as:f, attack:how});
+    $("r5").innerHTML = `<div class="result bad"><b>⚠ Leaked.</b> The copy escaped as <b>${r.leak}</b> —
+      to any human who opens it, it looks completely normal.</div>`;
+    $("d5").style.display = "block";
+    state.leak = true;
+    await refresh();
+  }catch(e){}
 }
-function viewLeak(i){ window.open("/api/file/leaks/"+LEAKS[i].name, "_blank"); }
+
+/* ---------------- step 6: trace ---------------- */
 async function trace(){
-  const name = $("leakSel").value; if(!name) return;
-  log("⏳ tracing — fair re-sync (25 shifts/candidate) → z vs re-derived PNs…");
-  const t = await api("/api/trace",{leak_name:name});
-  const v = $("verdict"); v.style.display="block";
-  const attr = t.verdict==="ATTRIBUTED";
-  v.className = "verdict "+(attr?"attr":"unattr"); v.classList.add("flash");
-  $("vBig").textContent = t.verdict;
-  const b = t.best? t.best : {recipient:"—",z:0};
-  const run2 = (t.runner_up_z!==undefined)? ` · runner-up ${t.runner_up_z}σ · null-max ${t.null_max_abs_z}σ` : "";
-  $("vSmall").innerHTML = attr?
-    `recipient <b>${b.recipient}</b> · session <b>${b.session}</b> · z = ${b.z}σ ≥ T=6σ${run2} · margin rule ≥2.0σ`:
-    `no accusation — best z = ${b.z?t.best.z:"—"}σ < T=6σ${run2} (never accuse on a weak match)`;
-  const pct = Math.max(2, Math.min(100, (b.z/12)*100));
-  $("vMeterWrap").className = "meter"+(b.z>=6?"":" hot"); $("vMeter").style.width = pct+"%";
-  $("vZ2").textContent = b.z? b.z+"σ" : "—";
-  $("proof").innerHTML = t.proof_chain && Object.keys(t.proof_chain).length? `<br><b style="color:var(--mut)">PROOF CHAIN</b><br>`+
-    Object.entries(t.proof_chain).map(([k,v])=>`<span style="color:var(--dim)">${k}:</span> ${v}`).join("<br>") : "";
-  $("ranking").innerHTML = (t.ranking||[]).slice(0,5).map((r,i)=>
-    `<div class="rank ${i==0&&attr?'top':''}"><span class="who">${r.recipient}/${r.session}</span>
-     <span style="color:var(--dim)">per-page ${r.per_page_z}</span><span class="z">${r.z}σ</span></div>`).join("");
-  log(`TRACE ${t.verdict} — best ${b.recipient}/${b.session} ${b.z}σ (${t.shifts_searched} shifts, ${t.null_trials} null trials)`, attr?"g":"c");
-  refresh();
+  const name = $("traceWhat").value; if(!name){ toast("Simulate a leak first (Step 5)"); return; }
+  $("r6").innerHTML = `<div class="result info">⏳ scanning the leak against every recipient's pattern…
+    (this does real forensic math — about 20 seconds)</div>`;
+  try{
+    const t = await api("/api/trace", {leak_name:name});
+    const attr = t.verdict === "ATTRIBUTED";
+    const b = t.best || {recipient:"—", z:0};
+    if(attr){
+      $("r6").innerHTML = `<div class="verdict attr">
+        <div class="emoji">🎯</div>
+        <div class="big">The leaker is ${b.recipient}</div>
+        <div class="why">Matched at <b>${b.z}σ</b> — far beyond the 6σ certainty threshold.
+        The loudest innocent pattern scored just ${t.null_max_abs_z}σ. This is proof, not a guess.</div>
+        ${rankingBars(t)}</div>`;
+      $("honestHint").style.display = "block";
+    } else {
+      const z = t.best ? t.best.z : "—";
+      $("r6").innerHTML = `<div class="verdict unattr">
+        <div class="emoji">🛡️</div>
+        <div class="big">Not enough evidence — no accusation made</div>
+        <div class="why">The leak was too damaged to identify anyone
+        (best match ${z}σ, needs 6σ). TraceSeal <b>never accuses without proof</b> —
+        a false accusation is worse than no answer.</div>
+        ${rankingBars(t)}</div>`;
+    }
+    $("d6").style.display = "block";
+    const pc = t.proof_chain || {};
+    $("t6").innerHTML = Object.keys(pc).length
+      ? "<table>" + Object.entries(pc).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join("") + "</table>"
+      : "No proof chain (verdict was UNATTRIBUTED).";
+    state.trace = true;
+    computeState();
+  }catch(e){ $("r6").innerHTML = ""; }
+}
+function rankingBars(t){
+  const rows = (t.ranking||[]).slice(0,5);
+  if(!rows.length) return "";
+  const max = Math.max(...rows.map(r=>r.z), 1);
+  return `<div class="bars">` + rows.map((r,i)=>`
+    <div class="bar ${i===0 && r.z>=6 ? "top":""}">
+      <span class="who">${r.recipient} · ${r.session}</span>
+      <div class="track"><div class="fill" style="width:${Math.max(2,(r.z/max)*100)}%"></div></div>
+      <span class="sig">${r.z}σ</span></div>`).join("") + `</div>`;
+}
+
+/* ---------------- advanced ---------------- */
+function updateAdvanced(st){
+  const chip = $("sysChip");
+  const allok = Object.entries(st.verify||{}).filter(([k])=>k.startsWith("node")).every(([,v])=>v.ok===true);
+  chip.classList.toggle("bad", !allok);
+  $("sysText").textContent = allok
+    ? `Secure · ${Object.values(st.ledger||{}).reduce((a,v)=>a+v.rows,0)/3 || 0} records on 3 nodes`
+    : "Ledger tampered — repair it in Advanced";
+  $("nodes").innerHTML = Object.entries(st.ledger||{}).map(([k,v])=>{
+    const ok = (st.verify||{})[k]?.ok;
+    return `<div class="node ${ok?'':'bad'}"><div class="nid">${k.toUpperCase()}</div>
+      <div class="nrows">${v.rows}</div><div class="nid">${v.checkpoints} checkpoints</div></div>`;
+  }).join("");
+  $("verifyLine").textContent = allok ? "ALL NODES OK" : "TAMPER DETECTED";
+  $("verifyLine").className = allok ? "ok" : "bad";
+  const rows = await0("/api/rows", feedRender);
+}
+async function await0(path, cb){ try{ const r = await fetch(path).then(x=>x.json()); cb(r); }catch(e){} }
+function feedRender(r){
+  $("feed").innerHTML = (r.rows||[]).slice(0,30).map(x=>
+    `<div class="ev"><span class="seq">#${x.seq}</span><span class="ty ${x.type}">${x.type}</span>
+     <span style="color:var(--dim)">${new Date(x.ts*1000).toLocaleTimeString()}</span></div>`).join("");
 }
 async function tamper(kind){
-  const r = await api("/api/tamper",{kind});
-  $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"bad":"ok";
-  log(kind==="forged_checkpoint"? `⚔ forged checkpoint: ${r.why}` : `⚔ admin tamper: ${r.why}`, "r"); refresh();
+  try{
+    const r = await api("/api/tamper", {kind});
+    $("rAdv").innerHTML = kind==="forged_checkpoint"
+      ? (r.ok ? `<div class="result ok"><b>✓ Rejected.</b> ${r.why} — one stolen key is not enough; consensus needs 2-of-3.</div>`
+              : `<div class="result bad"><b>⚠ Forged checkpoint accepted</b> ${r.why}</div>`)
+      : (r.ok ? `<div class="result bad"><b>⚠ Corruption detected.</b> ${r.why} — now repair it below.</div>`
+              : `<div class="result warn">Unexpected: ${r.why}</div>`);
+    refresh();
+  }catch(e){}
 }
 async function heal(){
-  const r = await api("/api/heal",{node:0});
-  $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"ok":"bad";
-  log(`♻ heal: ${r.why}`, r.ok?"g":"r"); refresh();
+  try{
+    const r = await api("/api/heal", {node:0});
+    $("rAdv").innerHTML = r.ok
+      ? `<div class="result ok"><b>✓ Repaired.</b> ${r.why}</div>`
+      : `<div class="result warn">${r.why}</div>`;
+    refresh();
+  }catch(e){}
 }
 async function sealCheckpoint(){
-  const r = await api("/api/checkpoint",{});
-  $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"ok":"bad";
-  log(`⛓ checkpoint: ${r.why}`, r.ok?"c":"r"); refresh();
+  try{
+    const r = await api("/api/checkpoint",{});
+    $("rAdv").innerHTML = r.ok
+      ? `<div class="result ok"><b>✓ Sealed.</b> ${r.why}</div>` : `<div class="result warn">${r.why}</div>`;
+    refresh();
+  }catch(e){}
 }
-refresh(); log("TraceSeal command center online — post-quantum, air-gapped, 3-node ledger","c");
+
+refresh();
+setInterval(refresh, 4000);
 </script>
 </body>
 </html>
