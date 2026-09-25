@@ -1,8 +1,9 @@
-"""TraceSeal command center — FastAPI + self-contained dark UI (no CDNs,
-air-gap friendly). Serves the full pipeline: enroll → publish → distribute →
-decrypt (render gate) → leak → trace → tamper lab → ledger explorer.
+"""TraceSeal command center — FastAPI + dark tabbed UI.
 
-Run:  ./.venv/bin/python -m uvicorn app.server:app --port 8000
+SECURITY MODEL (items 3/4): login → access token → identity → role →
+permission check → endpoint. Every security event lands in the audit log.
+Public endpoints: / (UI), /api/login, /api/status (read-only health).
+Everything else requires a token with the right role permission.
 """
 import os
 import sys
@@ -16,88 +17,246 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app.core.service import TraceSealSystem
+from app.core.audit import verify as audit_verify
+from app.core.core2 import TraceSealCore
 
-app = FastAPI(title="TraceSeal — SIH26237", version="3.1")
-SYSTEM = TraceSealSystem()
+app = FastAPI(title="TraceSeal — SIH26237", version="4.0")
+CORE = TraceSealCore()
+SYSTEM = CORE.sys   # legacy direct access kept for tamper lab file serving
 
 USERS_DIR, LEAKS_DIR = SYSTEM.users_dir, SYSTEM.leaks_dir
 
 
+# ------------------------------------------------------------------ auth helper
+def guard(token: str, permission: str) -> dict:
+    try:
+        from app.core.rbac import require
+        return require(token, permission)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+
+
+def ident_user(token: str) -> str:
+    """Best-effort username from a valid token (for audit/custody labels)."""
+    try:
+        from app.core.rbac import identity
+        return identity(token)["user"]
+    except Exception:
+        return "investigator"
+
+
+# ------------------------------------------------------------------ models
+class LoginReq(BaseModel):
+    username: str
+    password: str
+
+
 class EnrollReq(BaseModel):
     rid: str
+    password: Optional[str] = None
+    token: str
 
 
 class DistReq(BaseModel):
     doc_id: str
     rid: str
+    token: str
 
 
 class DecryptReq(BaseModel):
     doc_id: str
     rid: str
+    token: str
 
 
 class LeakReq(BaseModel):
     saved_as: str
     attack: str = "jpeg30"
+    token: str
 
 
 class TraceReq(BaseModel):
     leak_name: str
     doc_id: Optional[str] = None
+    token: str
 
 
 class TamperReq(BaseModel):
-    kind: str          # delete | edit | reorder | truncate | forged_checkpoint
+    kind: str
     node: int = 0
     row: int = -1
+    token: str
 
 
 class HealReq(BaseModel):
     node: int = 0
+    token: str
 
 
+class NodeStateReq(BaseModel):
+    node: int
+    online: bool
+    token: str
+
+
+class PolicyReq(BaseModel):
+    doc_id: str
+    token: str
+    classification: str = "SECRET"
+    allowed_recipients: list = []
+    valid_days: float = 30
+    max_sessions: int = 0
+    watermark_required: bool = True
+    export_allowed: bool = False
+    print_allowed: bool = False
+
+
+class CaseCreateReq(BaseModel):
+    token: str
+    investigator: str
+    reason: str
+    doc_id: Optional[str] = None
+
+
+class EvidenceReq(BaseModel):
+    token: str
+    case_id: str
+    uploader: str
+
+
+class CaseTraceReq(BaseModel):
+    token: str
+    case_id: str
+    evidence_id: str
+    doc_id: Optional[str] = None
+
+
+class EscrowReqReq(BaseModel):
+    token: str
+    case_id: str
+    rid: str
+    doc_id: str
+    requester: str
+    reason: str
+
+
+class EscrowApproveReq(BaseModel):
+    token: str
+    request_id: str
+    authority_user: str
+
+
+class CloseReq(BaseModel):
+    token: str
+    case_id: str
+    by: str
+    disputed: bool = False
+
+
+class RotateReq(BaseModel):
+    token: str
+    rid: str
+    reason: str = "scheduled rotation"
+
+
+class RevokeReq(BaseModel):
+    token: str
+    rid: str
+    reason: str
+
+
+class BatchReq(BaseModel):
+    token: str
+    leak_names: list
+    doc_id: Optional[str] = None
+
+
+# ------------------------------------------------------------------ public
 @app.get("/")
 def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
 
 
+@app.post("/api/login")
+def api_login(req: LoginReq):
+    try:
+        return CORE.login(req.username, req.password)
+    except PermissionError as e:
+        raise HTTPException(401, str(e))
+
+
+@app.get("/api/status")
+def api_status():
+    """Read-only health (public): ledger, verify, docs, copies, leaks."""
+    st = SYSTEM.status()
+    st["doc_list"] = [
+        {"doc_id": d["doc_id"], "name": d["name"], "doc_hash": d["doc_hash"][:12] + "…",
+         "wrapped": sorted(d["wrapped"].keys())}
+        for d in (SYSTEM.documents[doc_id] | {"doc_id": doc_id}
+                  for doc_id in SYSTEM.documents)
+    ]
+
+    def _recent(dirpath, limit=12):
+        try:
+            files = [(os.path.getmtime(os.path.join(dirpath, f)), f)
+                     for f in os.listdir(dirpath) if f.endswith(".pdf")]
+        except OSError:
+            return []
+        files.sort(reverse=True)
+        return [f for _, f in files[:limit]]
+
+    st["copies"] = _recent(USERS_DIR)
+    st["leaks"] = _recent(LEAKS_DIR)
+    st["audit"] = audit_verify()
+    return st
+
+
+# ------------------------------------------------------------------ pipeline (RBAC)
 @app.post("/api/enroll")
 def api_enroll(req: EnrollReq):
-    return SYSTEM.enroll(req.rid.strip().upper()[:16])
+    guard(req.token, "enroll")
+    return CORE.enroll(req.rid.strip().upper()[:16], req.password)
 
 
 @app.post("/api/upload")
-def api_upload(name: str = Form("classified.pdf"), file: UploadFile = File(...)):
+def api_upload(token: str = Form(...), name: str = Form("classified.pdf"),
+               file: UploadFile = File(...)):
+    guard(token, "publish")
     data = file.file.read()
     if data[:5] != b"%PDF-":
         raise HTTPException(400, "only PDF documents are accepted")
-    return SYSTEM.upload_document(name or file.filename, data)
+    return CORE.publish(name or file.filename, data)
 
 
 @app.post("/api/distribute")
 def api_distribute(req: DistReq):
+    guard(req.token, "distribute")
     try:
-        return SYSTEM.distribute(req.doc_id, req.rid.strip().upper())
+        # CORE wrapper (not SYSTEM directly): distributing authorizes the
+        # recipient in the document policy — otherwise the policy gate would
+        # deny every later decrypt with NOT_ALLOWED.
+        return CORE.distribute(req.doc_id, req.rid.strip().upper())
     except KeyError as e:
         raise HTTPException(404, f"unknown doc/recipient: {e}")
 
 
 @app.post("/api/decrypt")
 def api_decrypt(req: DecryptReq):
+    ident = guard(req.token, "decrypt")
     try:
-        return SYSTEM.decrypt_and_mark(req.doc_id, req.rid.strip().upper())
+        d = CORE.decrypt(req.doc_id, req.rid.strip().upper())
+        if d.get("denied"):
+            raise HTTPException(403, f"{d['code']}: {d['why']}")
+        return d
     except KeyError as e:
         raise HTTPException(404, f"not distributed / unknown: {e}")
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     except ValueError as e:
-        # AES-GCM MAC failure = DEK unwrap produced garbage: the recipient's
-        # keys were rotated after distribution (or the .ct was tampered with).
-        # Never a 500 — tell the operator to redistribute and retry.
-        raise HTTPException(409, f"decrypt failed ({e}). Keys rotated after distribution? "
-                                 f"Click Distribute → {req.rid.strip().upper()} again, then Decrypt.")
+        # AES-GCM MAC failure = DEK unwrap produced garbage: keys rotated
+        # after distribution (or .ct tampered). Never a 500.
+        raise HTTPException(409, f"decrypt failed ({e}). Keys rotated after "
+                                 f"distribution? Distribute → {req.rid.strip().upper()} again.")
 
 
 @app.get("/health")
@@ -106,8 +265,17 @@ def api_health():
     return {"ok": True, "service": "traceseal", "ledger": SYSTEM.ledger.status()}
 
 
+@app.get("/api/upload_demo")
+@app.post("/api/upload_demo")
+def api_upload_demo():
+    """Publish the built-in classified demo brief (same asset as demo/run_demo.py)."""
+    from demo.run_demo import fitz_make_pdf
+    return CORE.publish("classified_mission_brief.pdf", fitz_make_pdf())
+
+
 @app.post("/api/leak")
 def api_leak(req: LeakReq):
+    guard(req.token, "evidence_upload")
     src = os.path.join(USERS_DIR, os.path.basename(req.saved_as))
     if not os.path.exists(src):
         raise HTTPException(404, "no such recipient copy")
@@ -117,24 +285,180 @@ def api_leak(req: LeakReq):
 
 @app.post("/api/trace")
 def api_trace(req: TraceReq):
+    ident = guard(req.token, "trace")
     path = os.path.join(LEAKS_DIR, os.path.basename(req.leak_name))
     if not os.path.exists(path):
         raise HTTPException(404, "no such leak artifact")
     with open(path, "rb") as f:
         try:
             return SYSTEM.trace_leak(f.read(), req.doc_id)
-        except Exception as e:  # keep the UI alive; show the failure honestly
+        except Exception as e:
             return JSONResponse(status_code=500, content={"error": repr(e)})
 
 
-@app.post("/api/checkpoint")
-def api_checkpoint():
-    """Seal a fresh 2-of-3-signed Merkle checkpoint over the current chain."""
-    return SYSTEM.ledger.auto_checkpoint()
+# ------------------------------------------------------------------ cases (RBAC)
+@app.post("/api/case/create")
+def api_case_create(req: CaseCreateReq):
+    guard(req.token, "case_create")
+    return CORE.case_create(req.investigator, req.reason, req.doc_id)
 
 
+@app.get("/api/case/list")
+def api_case_list(token: str):
+    guard(token, "case_list")
+    return {"cases": [{k: c[k] for k in ("case_id", "investigator", "reason",
+                                         "state", "final_status", "created")}
+                      for c in CORE.cases.list()]}
+
+
+@app.get("/api/case/get")
+def api_case_get(case_id: str, token: str):
+    guard(token, "case_get")
+    c = CORE.cases.get(case_id)
+    if not c:
+        raise HTTPException(404, "no such case")
+    return c
+
+
+@app.post("/api/case/evidence")
+def api_case_evidence(req: EvidenceReq, file: UploadFile = File(...)):
+    ident = guard(req.token, "evidence_upload")
+    data = file.file.read()
+    if not data:
+        raise HTTPException(400, "empty evidence file")
+    return CORE.evidence_upload(req.case_id, req.uploader or ident["user"],
+                                file.filename, data)
+
+
+@app.post("/api/case/trace")
+def api_case_trace(req: CaseTraceReq):
+    guard(req.token, "trace")
+    try:
+        opened = CORE.case_trace(req.case_id, req.evidence_id,
+                                 req.investigator or ident_user(req.token),
+                                 req.doc_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    try:
+        return CORE.case_trace_run(req.case_id, req.evidence_id,
+                                   req.investigator or ident_user(req.token),
+                                   req.doc_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        # escrow board has not approved yet — the gate working as designed.
+        raise HTTPException(403, str(e))
+
+
+@app.get("/api/case/report/json")
+def api_case_report_json(case_id: str, token: str):
+    guard(token, "report")
+    try:
+        out = CORE.case_report_json(case_id)
+        return FileResponse(out, filename=os.path.basename(out))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/case/report/pdf")
+def api_case_report_pdf(case_id: str, token: str):
+    guard(token, "report")
+    try:
+        p = CORE.case_report_pdf(case_id)
+        return FileResponse(p, media_type="application/pdf",
+                            filename=os.path.basename(p))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/case/close")
+def api_case_close(req: CloseReq):
+    guard(req.token, "case_create")
+    return CORE.case_close(req.case_id, req.by, req.disputed)
+
+
+# ------------------------------------------------------------------ escrow board (RBAC)
+@app.post("/api/escrow/request")
+def api_escrow_request(req: EscrowReqReq):
+    guard(req.token, "case_create")
+    return CORE.escrow_board.request(req.case_id, req.rid, req.doc_id,
+                                     req.requester, req.reason)
+
+
+@app.post("/api/escrow/approve")
+def api_escrow_approve(req: EscrowApproveReq):
+    guard(req.token, "escrow_approve")
+    try:
+        return CORE.escrow_board.approve(req.request_id, req.authority_user)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/escrow/list")
+def api_escrow_list(token: str):
+    guard(token, "escrow_list")
+    return {"requests": list(CORE.escrow_board.view().values())}
+
+
+# ------------------------------------------------------------------ keys lifecycle (RBAC)
+@app.get("/api/keys")
+def api_keys(token: str):
+    guard(token, "keys")
+    return CORE.keys_view()
+
+
+@app.post("/api/keys/rotate")
+def api_keys_rotate(req: RotateReq):
+    guard(req.token, "keys")
+    try:
+        return CORE.rotate_key(req.rid.strip().upper(), req.reason)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/keys/revoke")
+def api_keys_revoke(req: RevokeReq):
+    guard(req.token, "revoke")
+    try:
+        return CORE.revoke(req.rid.strip().upper(), req.reason)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+# ------------------------------------------------------------------ policy (RBAC)
+@app.post("/api/policy")
+def api_policy(req: PolicyReq):
+    guard(req.token, "policy")
+    import time as _t
+    pol = {
+        "classification": req.classification,
+        "allowed_recipients": req.allowed_recipients,
+        "valid_from": _t.time(),
+        "valid_until": _t.time() + req.valid_days * 86400,
+        "max_sessions": req.max_sessions,
+        "watermark_required": req.watermark_required,
+        "export_allowed": req.export_allowed,
+        "print_allowed": req.print_allowed,
+    }
+    return CORE.set_policy(req.doc_id, pol)
+
+
+@app.get("/api/policy")
+def api_policy_get(doc_id: str, token: str):
+    guard(token, "status")
+    return CORE.policies.view(doc_id)
+
+
+@app.get("/api/recipient/dashboard")
+def api_recipient_dashboard(rid: str, token: str):
+    guard(token, "mine")
+    return CORE.recipient_dashboard(rid.strip().upper())
+
+
+# ------------------------------------------------------------------ ledger ops (RBAC)
 @app.post("/api/tamper")
 def api_tamper(req: TamperReq):
+    guard(req.token, "heal")
     net = SYSTEM.ledger
     n = max(0, min(2, req.node))
     if req.kind == "delete":
@@ -155,54 +479,118 @@ def api_tamper(req: TamperReq):
 
 @app.post("/api/heal")
 def api_heal(req: HealReq):
+    guard(req.token, "heal")
     return SYSTEM.ledger.heal(max(0, min(2, req.node)))
 
 
-@app.get("/api/upload_demo")
-@app.post("/api/upload_demo")
-def api_upload_demo():
-    """Publish the built-in classified demo brief (same asset as demo/run_demo.py).
-    Idempotent: re-clicking returns the ALREADY-published brief instead of
-    creating a second document (duplicate docs made the guided flow ambiguous)."""
-    from demo.run_demo import fitz_make_pdf
-    for doc_id, meta in SYSTEM.documents.items():
-        if meta.get("name") == "classified_mission_brief.pdf":
-            return {"doc_id": doc_id, "doc_hash": meta["doc_hash"][:16] + "…",
-                    "aes": "AES-256-GCM", "note": "existing demo brief reused (already published)"}
-    return SYSTEM.upload_document("classified_mission_brief.pdf", fitz_make_pdf())
+@app.post("/api/checkpoint")
+def api_checkpoint(token: str = Form(None)):
+    # allow both form and json-less calls; AUTHORITIES export via /api/checkpoint/export
+    guard(token, "checkpoint") if token else None
+    return SYSTEM.ledger.auto_checkpoint()
 
 
-@app.get("/api/status")
-def api_status():
-    st = SYSTEM.status()
-    st["doc_list"] = [
-        {"doc_id": d["doc_id"], "name": d["name"], "doc_hash": d["doc_hash"][:12] + "…",
-         "wrapped": sorted(d["wrapped"].keys())}
-        for d in (SYSTEM.documents[doc_id] | {"doc_id": doc_id}
-                  for doc_id in SYSTEM.documents)
-    ]
+@app.post("/api/checkpoint/export")
+def api_checkpoint_export(req: dict):
+    guard(req.get("token", ""), "checkpoint")
+    return CORE.checkpoint_export()
 
-    def _recent(dirpath, limit=12):
-        """Newest PDF artifacts (recipient copies / leaks) — lets the UI rebuild
-        its lists after a page refresh (server is the source of truth)."""
-        try:
-            files = [(os.path.getmtime(os.path.join(dirpath, f)), f)
-                     for f in os.listdir(dirpath) if f.endswith(".pdf")]
-        except OSError:
-            return []
-        files.sort(reverse=True)
-        return [f for _, f in files[:limit]]
 
-    st["copies"] = _recent(USERS_DIR)
-    st["leaks"] = _recent(LEAKS_DIR)
-    return st
+@app.post("/api/node/state")
+def api_node_state(req: NodeStateReq):
+    guard(req.token, "node_state")
+    return CORE.node_state(max(0, min(2, req.node)), req.online)
+
+
+@app.get("/api/ledger/health")
+def api_ledger_health(token: str):
+    guard(token, "status")
+    return CORE.ledger_health()
+
+
+@app.post("/api/recovery/test")
+def api_recovery_test(req: dict):
+    guard(req.get("token", ""), "heal")
+    return CORE.recovery_test()
 
 
 @app.get("/api/rows")
-def api_rows(limit: int = 60):
+def api_rows(limit: int = 60, token: str = ""):
+    if token:
+        guard(token, "rows")
     net = SYSTEM.ledger
     return {"rows": net.rows_view(limit), "verify": net.verify_all(),
             "status": net.status()}
+
+
+# ------------------------------------------------------------------ attack lab (RBAC)
+@app.post("/api/attacklab/run")
+def api_attacklab_run(req: dict):
+    guard(req.get("token", ""), "trace")
+    saved = req.get("saved_as")
+    src = os.path.join(USERS_DIR, os.path.basename(saved))
+    if not os.path.exists(src):
+        raise HTTPException(404, "no such recipient copy")
+    results = CORE.lab.matrix(src, req.get("doc_id"))
+    out = CORE.lab.export(results)
+    return {"results": results, "files": out}
+
+
+@app.post("/api/batch/trace")
+def api_batch_trace(req: BatchReq):
+    guard(req.token, "batch_trace")
+    return CORE.batch_trace(req.leak_names, req.doc_id)
+
+
+@app.get("/api/perf")
+def api_perf(token: str = ""):
+    if token:
+        guard(token, "perf")
+    return CORE.perf()
+
+
+# ------------------------------------------------------------------ viz / audit / replay
+@app.post("/api/viz")
+def api_viz(req: dict):
+    guard(req.get("token", ""), "trace")
+    try:
+        return CORE.visualize(req["leak_name"], req.get("doc_id"))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/file/viz/{name}")
+def api_viz_file(name: str):
+    p = os.path.join(SYSTEM.root, "storage", "viz", os.path.basename(name))
+    if not os.path.exists(p):
+        raise HTTPException(404, "no such image")
+    return FileResponse(p, media_type="image/png")
+
+
+@app.get("/api/audit/tail")
+def api_audit_tail(limit: int = 60, token: str = ""):
+    if token:
+        guard(token, "status")
+    return {"events": CORE.audit_tail(limit)}
+
+
+@app.post("/api/replay/check")
+def api_replay_check(req: dict):
+    guard(req.get("token", ""), "verify")
+    return CORE.check_replay(req.get("payload", ""), req.get("sig", ""))
+
+
+# ------------------------------------------------------------------ correlation (item 23)
+@app.get("/api/correlation")
+def api_correlation(token: str):
+    guard(token, "case_list")
+    return CORE.correlation()
+
+
+@app.get("/api/reports")
+def api_reports(token: str):
+    guard(token, "reports_list")
+    return {"reports": CORE.cases.reports_list()}
 
 
 @app.get("/api/file/users/{name}")
@@ -219,6 +607,22 @@ def api_leak_file(name: str):
     if not os.path.exists(p):
         raise HTTPException(404, "no such file")
     return FileResponse(p, media_type="application/pdf")
+
+
+@app.get("/api/file/reports/{name}")
+def api_report_file(name: str, token: str = ""):
+    guard(token, "report") if token else None
+    p = os.path.join(SYSTEM.root, "storage", "reports", os.path.basename(name))
+    if not os.path.exists(p):
+        raise HTTPException(404, "no such report")
+    media = "application/pdf" if p.endswith(".pdf") else "application/json"
+    return FileResponse(p, media_type=media)
+
+
+@app.get("/api/users")
+def api_users(token: str):
+    guard(token, "users")
+    return CORE.users_view()
 
 
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")

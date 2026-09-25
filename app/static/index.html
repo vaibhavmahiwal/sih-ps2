@@ -143,6 +143,23 @@
   <button class="tab" id="tab6" onclick="showTab(6)"><span class="tn">6</span>LEDGER · ATTACK LAB</button>
 </nav>
 
+<!-- ============ LOGIN BAR (RBAC: every action runs as someone) ============ -->
+<div class="card" id="loginbar" style="margin-bottom:12px">
+  <div class="row" style="align-items:center">
+    <input id="luser" placeholder="username (e.g. admin)" value="admin" style="max-width:170px"/>
+    <input id="lpass" type="password" placeholder="password" value="admin_pass" style="max-width:170px"/>
+    <button class="primary" onclick="login()">Login</button>
+    <span class="hint" style="margin:0">quick:
+      <button onclick="loginAs('admin')">admin</button>
+      <button onclick="loginAs('investigator')">investigator</button>
+      <button onclick="loginAs('authority')">authority</button>
+      <button onclick="loginAs('auditor')">auditor</button>
+    </span>
+    <span class="kv" style="margin-left:auto"><span>acting as</span><b id="meLabel">— not logged in —</b></span>
+  </div>
+  <div class="hint">Demo passwords are <b>username_pass</b> (e.g. admin_pass). Admin is the system owner (all permissions); other roles are least-privilege — try TRACE as recipient_b and watch it refuse.</div>
+</div>
+
 <!-- ============ PANEL 1 ============ -->
 <section class="panel active" id="panel1">
   <div class="panelhead">Step 1 — register the authority's assets: the document and the recipients</div>
@@ -286,7 +303,23 @@
 <script>
 let COPIES = [], LEAKS = [], DOCS = [];
 let TRACE_DONE = false;
+let TOK = "", ME = null;
+try{ TOK = localStorage.getItem("ts_token")||""; }catch(e){}
 const $ = id => document.getElementById(id);
+async function loginAs(u){ $("luser").value=u; $("lpass").value=u+"_pass"; return login(); }
+async function login(){
+  const u=$("luser").value.trim(), p=$("lpass").value;
+  if(!u||!p){ log("enter username + password (demo: admin / admin_pass)", "r"); return; }
+  try{
+    const r = await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({username:u,password:p})}).then(r=>r.json().then(j=>({ok:r.ok,j})));
+    if(!r.ok){ log(`✗ login: ${r.j.detail||"refused"}`, "r"); return; }
+    TOK=r.j.token; ME={user:r.j.user,role:r.j.role};
+    try{ localStorage.setItem("ts_token",TOK); }catch(e){}
+    $("meLabel").textContent=`${ME.user} (${ME.role})`;
+    log(`✓ logged in as ${ME.user} — role ${ME.role}`, "g"); refresh();
+  }catch(e){ log("✗ login failed", "r"); }
+}
 function toggleDock(){
   $("dock").classList.toggle("min");
   const min = $("dock").classList.contains("min");
@@ -320,11 +353,17 @@ function log(msg, cls=""){
   last.className="dlast "+(cls||"");
 }
 async function api(path, body, isForm){
+  if(isForm){ body.append("token", TOK); }
+  else if(body && typeof body === "object" && !("token" in body)){ body.token = TOK; }
   const opt = isForm ? {method:"POST", body} : {method:"POST", headers:{"Content-Type":"application/json"},
              body: body?JSON.stringify(body):undefined};
   const r = await fetch(path, opt);
   const j = await r.json().catch(()=>({error:"bad json"}));
-  if(!r.ok){ log(`✗ ${path}: ${j.error||j.detail||r.status}`, "r"); throw j; }
+  if(!r.ok){
+    if(r.status===403 && !TOK) log(`✗ ${path}: not logged in — use the login bar first`, "r");
+    else log(`✗ ${path}: ${j.error||j.detail||r.status}`, "r");
+    throw j;
+  }
   return j;
 }
 async function refresh(){
@@ -464,6 +503,14 @@ async function sealCheckpoint(){
 }
 refresh(); setInterval(refresh, 5000);
 showTab(1);
+(async()=>{ // restore persisted login, if the token is still valid
+  if(!TOK) return;
+  try{
+    const u = await fetch("/api/users?token="+encodeURIComponent(TOK)).then(r=>r.ok?r.json():null);
+    if(u){ $("meLabel").textContent = "restored session — re-login to confirm role"; }
+    else { TOK=""; try{localStorage.removeItem("ts_token");}catch(e){} }
+  }catch(e){}
+})();
 log("TraceSeal command center online — post-quantum, air-gapped, 3-node ledger","c");
 </script>
 </body>

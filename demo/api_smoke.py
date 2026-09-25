@@ -31,53 +31,62 @@ st = call("/api/status", method="GET")
 check("status", "ledger" in st)
 check("doc_list present", isinstance(st.get("doc_list"), list))
 
+TOK = call("/api/login", {"username": "admin", "password": "admin_pass"})["token"]
+check("login (admin)", bool(TOK))
+
+
+def authed(body):
+    body = dict(body or {})
+    body["token"] = TOK
+    return body
+
 r = call("/api/upload_demo")
 doc_id = r["doc_id"]
 check("upload_demo", doc_id.startswith("DOC-"), r["doc_hash"])
 
 for rid in ("A", "B", "C"):
-    call("/api/enroll", {"rid": rid})
+    call("/api/enroll", authed({"rid": rid}))
 check("enroll A/B/C", True)
 
-r = call("/api/distribute", {"doc_id": doc_id, "rid": "B"})
+r = call("/api/distribute", authed({"doc_id": doc_id, "rid": "B"}))
 check("distribute B", "wrapped" in r["dek"])
 
-r = call("/api/decrypt", {"doc_id": doc_id, "rid": "B"})
+r = call("/api/decrypt", authed({"doc_id": doc_id, "rid": "B"}))
 check("decrypt + render gate", "RELEASED" in r["render_gate"],
       f"{r['watermark']['psnr_db']} dB, pages {r['watermark']['pages_marked']}")
 saved = r["saved_as"]
 
-r = call("/api/leak", {"saved_as": saved, "attack": "jpeg30"})
+r = call("/api/leak", authed({"saved_as": saved, "attack": "jpeg30"}))
 check("leak jpeg30", r["leak"].endswith(".pdf"), r["leak"])
 
-t = call("/api/trace", {"leak_name": r["leak"]})
+t = call("/api/trace", authed({"leak_name": r["leak"]}))
 check("trace ATTRIBUTED B", t["verdict"] == "ATTRIBUTED" and t["best"]["recipient"] == "B",
       f"z={t['best']['z']}σ, runner-up {t['runner_up_z']}σ, null max {t['null_max_abs_z']}σ")
 check("proof chain", t["proof_chain"].get("attestation_signature") == "VALID")
 
-r = call("/api/leak", {"saved_as": saved, "attack": "screenshot"})
-t2 = call("/api/trace", {"leak_name": r["leak"]})
+r = call("/api/leak", authed({"saved_as": saved, "attack": "screenshot"}))
+t2 = call("/api/trace", authed({"leak_name": r["leak"]}))
 check("screenshot → UNATTRIBUTED", t2["verdict"] == "UNATTRIBUTED",
       f"best z={t2['best']['z'] if t2.get('best') else '—'}σ")
 
-r = call("/api/leak", {"saved_as": saved, "attack": "crop30"})
-t3 = call("/api/trace", {"leak_name": r["leak"]})
+r = call("/api/leak", authed({"saved_as": saved, "attack": "crop30"}))
+t3 = call("/api/trace", authed({"leak_name": r["leak"]}))
 check("crop30 → ATTRIBUTED (crop recovery)",
       t3["verdict"] == "ATTRIBUTED" and t3["best"]["recipient"] == "B",
       f"z={t3['best']['z'] if t3.get('best') else '—'}σ")
 
-r = call("/api/leak", {"saved_as": saved, "attack": "crop50"})
-t4 = call("/api/trace", {"leak_name": r["leak"]})
+r = call("/api/leak", authed({"saved_as": saved, "attack": "crop50"}))
+t4 = call("/api/trace", authed({"leak_name": r["leak"]}))
 check("crop50 → ATTRIBUTED (crop recovery)",
       t4["verdict"] == "ATTRIBUTED" and t4["best"]["recipient"] == "B",
       f"z={t4['best']['z'] if t4.get('best') else '—'}σ")
 
-r = call("/api/tamper", {"kind": "delete", "node": 0})
+r = call("/api/tamper", authed({"kind": "delete", "node": 0}))
 check("tamper delete caught", r["ok"] is True, r["why"][:70])
-r = call("/api/heal", {"node": 0})
+r = call("/api/heal", authed({"node": 0}))
 check("quorum heal", r["ok"] is True, r["why"][:70])
 
-r = call("/api/tamper", {"kind": "forged_checkpoint"})
+r = call("/api/tamper", authed({"kind": "forged_checkpoint"}))
 check("forged checkpoint rejected", r["ok"] is True, r["why"][:70])
 
 rows = call("/api/rows?limit=25", method="GET")

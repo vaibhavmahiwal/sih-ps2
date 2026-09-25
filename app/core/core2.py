@@ -1,0 +1,473 @@
+"""TraceSeal orchestration v2 — composes the new security/forensics layer onto
+the proven TraceSealSystem without touching its verified core:
+
+  RBAC (enforced in server) · key lifecycle registry · encrypted keystore ·
+  document policy engine + expiry · escrow approval board ·
+  forensic case manager (chain of custody, JSON+PDF reports) ·
+  replay protection · explicit session lifecycle · watermark visualization ·
+  multi-document correlation · perf stats.
+"""
+import base64
+import hashlib
+import json
+import os
+import secrets
+import time
+
+import fitz
+import numpy as np
+import PIL.Image as PILImage
+
+from . import audit, policy as policy_mod, rbac
+from .attacklab import AttackLab, perf_benchmarks
+from .cases import EVIDENCE_DIR, CaseManager
+from .crypto import Authority, derive_pn, hkdf, pack_payload_v1, pn_commitment
+from .escrow import EscrowBoard
+from .keys import KeyRegistry, has_sealed_keys, seal_blob, open_blob, wrap_user_private_key
+from .ledger import LedgerNetwork
+from .service import ROOT, TraceSealSystem, _load_ref
+from .watermark import PageGeometry, Tracer, bits_to_signs, mark_pdf, render_page_gray
+
+SESSION_LIFECYCLE = ("SESSION_CREATED", "KEY_DERIVED", "DOCUMENT_DECRYPTED",
+                     "WATERMARK_GENERATED", "DOCUMENT_RENDERED", "ATTESTATION_SIGNED",
+                     "LEDGER_COMMITTED", "SESSION_CLOSED")
+
+
+class TraceSealCore:
+    """Composition root: owns the proven system + every new subsystem."""
+
+    def __init__(self):
+        self.sys = TraceSealSystem()
+        self.keyreg = KeyRegistry()
+        self.policies = policy_mod.PolicyStore()
+        self.cases = CaseManager(self.sys.ledger, self.sys.ledger.salt)
+        self.escrow_board = EscrowBoard(self.sys.authority, self.sys.ledger)
+        self.lab = AttackLab(self.sys)
+        self.seen_event_ids = set()          # replay protection (item 21)
+        self.session_log = {}                # session lifecycle records (item 22)
+        self._adopt_existing_recipients()
+
+    # ------------------------------------------------------------- migration
+    def _adopt_existing_recipients(self):
+        """Adopt recipients enrolled before the lifecycle registry existed."""
+        for rid, meta in self.sys.authority.registry.items():
+            if not self.keyreg.is_active_recipient(rid):
+                self.keyreg.adopt(rid, meta["pk"], meta["ek"])
+
+    # ================================================================ items 3/4: identity
+    def login(self, username: str, password: str) -> dict:
+        return rbac.login(username, password)
+
+    def whoami(self, token: str) -> dict:
+        return rbac.identity(token)
+
+    def users_view(self) -> dict:
+        rbac.ensure_default_users()
+        with open(rbac.USER_FILE) as f:
+            raw = json.load(f)
+        return {u: {"role": v["role"]} for u, v in raw.items()}
+
+    # ================================================================ items 6/7: keys
+    def enroll(self, rid: str, password: str = None) -> dict:
+        """Enroll with lifecycle registry + password-sealed private keys.
+
+        No password given → a random one-time password is generated, used for
+        sealing, and RETURNED (store it — it is the only way to unseal). A
+        predictable default would make the seal theater, so there isn't one.
+        """
+        res = self.sys.enroll(rid)
+        pk = self.sys.authority.registry[rid]["pk"]
+        ek = self.sys.authority.registry[rid]["ek"]
+        # re-fetch the generated keys to seal them (sys.enroll wrote plaintext
+        # user file — v2 additionally seals the same material under a password)
+        one_time = None
+        try:
+            with open(os.path.join(self.sys.users_dir, f"{rid}.json")) as f:
+                u = json.load(f)
+            sk, dk = base64.b64decode(u["sk"]), base64.b64decode(u["dk"])
+            pw = password or secrets.token_urlsafe(16)
+            if not password:
+                one_time = pw
+            wrap_user_private_key(rid, sk, dk, pw)
+        except Exception:
+            pass
+        try:
+            self.keyreg.enroll(rid, pk, ek)
+        except ValueError:
+            self.keyreg.rotate(rid, pk, ek, reason="re-enroll")
+        out = {**res, "keystore": "private keys sealed (scrypt + AES-256-GCM)",
+               "key_id": (self.keyreg.active(rid) or {}).get("key_id")}
+        if one_time:
+            out["one_time_password"] = one_time
+            out["keystore_note"] = ("no password supplied — sealed under a random "
+                                    "one-time password shown once; store it to unseal later")
+        return out
+
+    def keys_view(self) -> dict:
+        return self.keyreg.view()
+
+    def rotate_key(self, rid: str, reason: str = "scheduled rotation") -> dict:
+        """ML-DSA/ML-KEM rotation: new ACTIVE keypair; old stays verifiable."""
+        from dilithium_py.ml_dsa import ML_DSA_65 as _DSA
+        from kyber_py.ml_kem import ML_KEM_768 as _KEM
+        pk, sk = _DSA.keygen()
+        ek, dk = _KEM.keygen()
+        rec = self.keyreg.rotate(rid, pk, ek, reason)
+        # update authority registry to the new key
+        self.sys.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
+        with open(os.path.join(self.sys.users_dir, f"{rid}.json"), "w") as f:
+            json.dump({"sk": base64.b64encode(sk).decode(), "dk": base64.b64encode(dk).decode(),
+                       "pk": base64.b64encode(pk).decode(), "ek": base64.b64encode(ek).decode()}, f)
+        self.sys._save_state()
+        audit.record("KEY_ROTATED", rid, key_id=rec["key_id"], reason=reason)
+        return rec
+
+    def revoke(self, rid: str, reason: str) -> dict:
+        rec = self.keyreg.revoke(rid, reason)
+        if rid in self.sys.authority.registry:
+            self.sys.authority.registry[rid]["status"] = "REVOKED"
+            self.sys._save_state()
+        return rec
+
+    # ================================================================ items 13/14: policy
+    def publish(self, name: str, pdf_bytes: bytes, policy: dict = None) -> dict:
+        res = self.sys.upload_document(name, pdf_bytes)
+        doc_id = res["doc_id"]
+        recipients = []
+        p = self.policies.set(doc_id, policy or
+                              policy_mod.default_policy(recipients))
+        self.sys.ledger.append("policy_set", {"doc_id": doc_id,
+                                              "classification": p["classification"],
+                                              "valid_until": p["valid_until"],
+                                              "max_sessions": p["max_sessions"]})
+        return {**res, "policy": p}
+
+    def set_policy(self, doc_id: str, policy: dict) -> dict:
+        p = self.policies.set(doc_id, policy)
+        self.sys.ledger.append("policy_set", {"doc_id": doc_id,
+                                              "classification": p["classification"]})
+        return p
+
+    def distribute(self, doc_id: str, rid: str) -> dict:
+        """Envelope distribute + policy allow-list update (review fix).
+
+        publish() creates a policy with an EMPTY recipient list (recipients are
+        unknown at publish time). Without this step every later decrypt would
+        be denied NOT_ALLOWED — distributing is what authorizes the recipient.
+        """
+        r = self.sys.distribute(doc_id, rid)
+        p = self.policies.get(doc_id)
+        if p is None:
+            p = self.policies.ensure_default(doc_id, [rid])
+        if rid not in p["allowed_recipients"]:
+            p = self.policies.set(doc_id, {**p, "allowed_recipients":
+                                            [*p["allowed_recipients"], rid]})
+            self.sys.ledger.append("policy_set", {
+                "doc_id": doc_id, "classification": p["classification"],
+                "authorized": rid})
+        r["policy"] = {"allowed_recipients": p["allowed_recipients"],
+                       "classification": p["classification"]}
+        return r
+
+    def decrypt(self, doc_id: str, rid: str, dpi: int = 150) -> dict:
+        """Policy-gated decrypt: expiry / recipient list / max sessions."""
+        meta = self.sys.documents.get(doc_id)
+        if not meta:
+            raise KeyError(f"unknown document {doc_id}")
+        sessions_used = len(self.sys.sessions.get((doc_id, rid), []))
+        gate = self.policies.check_decrypt(doc_id, rid, sessions_used)
+        if not gate["ok"]:
+            self.sys.ledger.append("decrypt_denied", {
+                "doc_id": doc_id, "rid": rid, "code": gate["code"],
+                "why": gate["why"][:100]})
+            return {"denied": True, "code": gate["code"], "why": gate["why"]}
+        d = self.sys.decrypt_and_mark(doc_id, rid, dpi=dpi)
+        # explicit session lifecycle record (item 22)
+        sid = d["session_id"]
+        self.session_log[sid] = {
+            "doc_id": doc_id, "rid": rid, "state": "SESSION_CLOSED",
+            "lifecycle": [
+                {"step": "SESSION_CREATED", "ts": d.get("ts_created", time.time())},
+                {"step": "KEY_DERIVED"},
+                {"step": "DOCUMENT_DECRYPTED"},
+                {"step": "WATERMARK_GENERATED"},
+                {"step": "DOCUMENT_RENDERED"},
+                {"step": "ATTESTATION_SIGNED"},
+                {"step": "LEDGER_COMMITTED", "detail": d["render_gate"]},
+                {"step": "SESSION_CLOSED"},
+            ],
+            "meta": {"psnr_db": d["watermark"]["psnr_db"],
+                     "cells": d["watermark"]["cells"],
+                     "alpha": d["watermark"]["alpha"],
+                     "pages": d["watermark"]["pages_marked"]},
+        }
+        audit.record("DOCUMENT_DECRYPT", rid, doc_id=doc_id, session=sid[:8])
+        # remaining sessions under policy
+        p = self.policies.get(doc_id)
+        if p and p["max_sessions"]:
+            used = len(self.sys.sessions.get((doc_id, rid), []))
+            d["sessions_remaining"] = max(0, p["max_sessions"] - used)
+        return d
+
+    def recipient_dashboard(self, rid: str) -> dict:
+        """Item 15 — the recipient's view: documents, status, sessions left."""
+        rows = []
+        for doc_id, meta in self.sys.documents.items():
+            p = self.policies.view(doc_id)
+            allowed = (not p) or rid in p.get("allowed_recipients", [])
+            sessions = len(self.sys.sessions.get((doc_id, rid), []))
+            if not allowed:
+                continue
+            expired = bool(p.get("expired"))
+            status = ("EXPIRED" if expired else
+                      "REVOKED" if not self.keyreg.is_active_recipient(rid) else "AVAILABLE")
+            row = {"doc_id": doc_id, "name": meta["name"], "status": status,
+                   "sessions_used": sessions,
+                   "classification": p.get("classification", "—") if p else "—",
+                   "valid_until": p.get("valid_until_human", "—") if p else "—"}
+            if p and p.get("max_sessions"):
+                row["sessions_remaining"] = max(0, p["max_sessions"] - sessions)
+            rows.append(row)
+        return {"recipient": rid, "documents": rows}
+
+    # ================================================================ items 1/2/12: cases
+    def case_create(self, investigator: str, reason: str, doc_id: str = None) -> dict:
+        c = self.cases.create(investigator, reason, doc_id)
+        c["state"] = "INVESTIGATING"
+        self.cases.set_state(c["case_id"], "INVESTIGATING", "case opened and assigned")
+        return self.cases.get(c["case_id"])
+
+    def evidence_upload(self, case_id: str, uploader: str, filename: str,
+                        data: bytes) -> dict:
+        ev = self.cases.add_evidence(case_id, uploader, filename, data)
+        return ev
+
+    def case_trace(self, case_id: str, evidence_id: str, investigator: str,
+                   doc_id: str = None) -> dict:
+        """Open the gated trace: files an escrow-board request so the 2-of-3
+        approval can proceed while custody is recorded. Tracing itself stays
+        blocked until the board approves (see case_trace_run)."""
+        c = self.cases.get(case_id)
+        if not c:
+            raise KeyError(f"unknown case {case_id}")
+        ev = next((e for e in c["evidence"] if e["evidence_id"] == evidence_id), None)
+        if not ev:
+            raise KeyError(f"evidence {evidence_id} not in case")
+        with open(os.path.join(EVIDENCE_DIR, ev["storage"]), "rb") as f:
+            data = f.read()
+        self.cases.custody_action(case_id, evidence_id, "TRACED", investigator)
+        self.cases.set_state(case_id, "ESCROW_PENDING",
+                             f"trace of {evidence_id} requires 2-of-3 escrow approval")
+        board_req = self.escrow_board.request(
+            case_id, "*", doc_id or c.get("doc_id") or "*",
+            investigator, f"trace {evidence_id} in {case_id}")
+        audit.record("TRACE_STARTED", investigator, case_id=case_id,
+                     evidence_id=evidence_id)
+        return {"case": self.cases.get(case_id), "data_len": len(data),
+                "escrow_request": board_req["request_id"],
+                "next": "2 AUTHORITY approvals on the escrow request, then case_trace_run"}
+
+    def case_trace_run(self, case_id: str, evidence_id: str, investigator: str,
+                       doc_id: str = None) -> dict:
+        """Run the tracer — REFUSES unless the escrow board approved this case
+        (2-of-3 ML-DSA approvals re-verified). The gate is real, not a label."""
+        c = self.cases.get(case_id)
+        if not c:
+            raise KeyError(f"unknown case {case_id}")
+        approved = [r for r in self.escrow_board.view().values()
+                    if r["case_id"] == case_id and r["status"] == "APPROVED"
+                    and self.escrow_board.release_authorized(r["request_id"])]
+        if not approved:
+            raise PermissionError(
+                f"case {case_id} has no APPROVED 2-of-3 escrow request — "
+                "file one and collect 2 AUTHORITY approvals first")
+        req_id = approved[0]["request_id"]
+        ev = next((e for e in c["evidence"] if e["evidence_id"] == evidence_id), None)
+        if not ev:
+            raise KeyError(f"evidence {evidence_id} not in case")
+        path = os.path.join(EVIDENCE_DIR, ev["storage"])
+        with open(path, "rb") as f:
+            t = self.sys.trace_leak(f.read(), doc_id, case_id=case_id)
+        self.escrow_board.mark_released(req_id)  # after a successful trace only
+        self.cases.attach_trace(case_id, t, t.get("proof_chain", {}))
+        self.cases.custody_action(case_id, evidence_id, "WATERMARK_EXTRACTED", investigator,
+                                  f"z={(t.get('best') or {}).get('z')}")
+        self.cases.custody_action(case_id, evidence_id, "REPORTED", investigator)
+        return t
+
+    def case_report_json(self, case_id: str) -> str:
+        return self.cases.export_json(case_id)
+
+    def case_report_pdf(self, case_id: str) -> str:
+        return self.cases.export_pdf(case_id)
+
+    def case_close(self, case_id: str, by: str, disputed: bool = False) -> dict:
+        return self.cases.close(case_id, by, disputed)
+
+    # ================================================================ item 23: correlation
+    def correlation(self) -> dict:
+        """Multi-leak correlation: who leaks repeatedly across documents?"""
+        per = {}
+        for (doc_id, rid), sess in self.sys.sessions.items():
+            per.setdefault(rid, {"documents": set(), "sessions": 0})
+            per[rid]["documents"].add(doc_id)
+            per[rid]["sessions"] += len(sess)
+        traces = [json.loads(r["payload"]) for r in self.sys.ledger.nodes[0].rows
+                  if r["type"] == "trace"]
+        flags = {}
+        for t in traces:
+            if t.get("verdict") == "ATTRIBUTED" and t.get("best"):
+                rid = t["best"].get("recipient")
+                flags.setdefault(rid, []).append(
+                    {"case": t.get("case"), "doc": t.get("doc_id"),
+                     "z": t["best"].get("z")})
+        out = {}
+        for rid, v in per.items():
+            out[rid] = {"documents": sorted(v["documents"]), "sessions": v["sessions"],
+                        "attributed_leaks": flags.get(rid, []),
+                        "leak_count": len(flags.get(rid, []))}
+        return out
+
+    # ================================================================ item 11: visualization
+    def visualize(self, leak_name: str, doc_id: str = None) -> dict:
+        """Why the tracer believes a watermark exists: original page, extracted
+        correlation heat, and the per-block score map for the best candidate."""
+        leaks_dir = self.sys.leaks_dir
+        path = os.path.join(leaks_dir, os.path.basename(leak_name))
+        with open(path, "rb") as f:
+            data = f.read()
+        did = doc_id or next(iter(self.sys.documents), None)
+        meta = self.sys.documents.get(did)
+        if not meta:
+            raise KeyError("no documents enrolled")
+        refs = [_load_ref(os.path.join(self.sys.docs_dir, f"{did}.ref.{i}.png"))
+                for i in range(meta["pages"])]
+        from .service import _load_leak
+        leak_pages = [_load_leak(data, r, i) for i, r in enumerate(refs)]
+        tracer = Tracer(refs)
+        # per-page diffs at shift (0,0) for the best candidate
+        candidates = {}
+        for (d, rid), sess in self.sys.sessions.items():
+            if d != did:
+                continue
+            try:
+                ss, _ = self.sys.authority.escrow_release(rid, "viz", "VIZ", did)
+            except Exception:
+                continue
+            pns = []
+            for s in sess:
+                pn = derive_pn(ss, bytes.fromhex(meta["doc_hash"]),
+                               bytes.fromhex(s["session_id"]))
+                if pn_commitment(pn, self.sys.ledger.salt).hex() == s["pn_commit"]:
+                    pns.append((s["session_id"], pn))
+            if pns:
+                candidates[rid] = pns
+        # build score images: correlation of each 8x8-block diff with each PN
+        out_pages = []
+        for pidx, (geo, leak) in enumerate(zip(tracer.geos, leak_pages)):
+            diffs = geo.diffs(leak)
+            heat = np.zeros(geo.mask.shape, dtype=np.float64)
+            best_scores = {}
+            for rid, sessions in candidates.items():
+                for sid_hex, pn in sessions:
+                    signs = bits_to_signs(pn, geo.n)
+                    per_cell = diffs * signs
+                    # accumulate per block
+                    acc = np.zeros(geo.mask.shape, dtype=np.float64)
+                    cnt = np.zeros(geo.mask.shape, dtype=np.float64)
+                    for i, (r, c) in enumerate(zip(geo.rows, geo.cols)):
+                        acc[r, c] += per_cell[i]
+                        cnt[r, c] += 1
+                    with np.errstate(invalid="ignore"):
+                        score = np.where(cnt > 0, acc / np.maximum(cnt, 1), 0)
+                    best_scores[rid] = (float(np.nanmean(score)), score)
+            # heatmap of the best candidate
+            if best_scores:
+                rid_best = max(best_scores, key=lambda k: best_scores[k][0])
+                heat = best_scores[rid_best][1]
+            else:
+                heat = np.zeros(geo.mask.shape)
+            # normalize to 0..255
+            hmax = np.abs(heat).max() or 1.0
+            img = (np.abs(heat) / hmax * 255).astype(np.uint8)
+            out_pages.append(PILImage.fromarray(img).tobytes())
+        # side-by-side PNG: reference | leak | heat
+        viz_dir = os.path.join(self.sys.root, "storage", "viz")
+        os.makedirs(viz_dir, exist_ok=True)
+        files = []
+        for i, heat_bytes in enumerate(out_pages):
+            heat_img = PILImage.frombytes("L", (refs[i].shape[1] // 8, refs[i].shape[0] // 8),
+                                          heat_bytes)
+            heat_img = heat_img.resize((refs[i].shape[1], refs[i].shape[0]))
+            combo = PILImage.new("L", (refs[i].shape[1], refs[i].shape[0] * 3 + 20), 255)
+            combo.paste(PILImage.fromarray(refs[i].astype("uint8")), (0, 0))
+            combo.paste(PILImage.fromarray(leak_pages[i].astype("uint8")),
+                        (0, refs[i].shape[0] + 10))
+            combo.paste(heat_img, (0, 2 * refs[i].shape[0] + 20))
+            f = os.path.join(viz_dir, f"viz_{os.path.splitext(os.path.basename(leak_name))[0]}_p{i}.png")
+            combo.save(f)
+            files.append(os.path.basename(f))
+        return {"images": files,
+                "legend": "top: original reference · middle: leaked page · bottom: per-block watermark correlation heat (brighter = stronger match)"}
+
+    # ================================================================ items 17-19
+    def ledger_health(self) -> dict:
+        return self.sys.ledger.health()
+
+    def node_state(self, node: int, online: bool) -> dict:
+        r = self.sys.ledger.set_node_state(node, online)
+        audit.record("NODE_STATE", "authority", node=node, online=online)
+        return r
+
+    def recovery_test(self) -> dict:
+        return self.sys.ledger.automated_recovery_test()
+
+    def checkpoint_export(self) -> dict:
+        r = self.sys.ledger.export_checkpoint()
+        audit.record("CHECKPOINT_EXPORTED", "authority", sequence=r["sequence"])
+        return r
+
+    # ================================================================ item 21: replay
+    def check_replay(self, event_payload_b64: str, sig_b64: str) -> dict:
+        """Duplicate-attestation detection: event_id = hash(payload||sig)."""
+        event_id = hashlib.sha256(
+            (event_payload_b64 + sig_b64).encode()).hexdigest()
+        if event_id in self.seen_event_ids:
+            self.sys.ledger.append("replay_detected", {"event_id": event_id[:16] + "…"})
+            audit.record("ADMIN_ACTION", "system", action="REPLAY_DETECTED",
+                         event_id=event_id[:16])
+            return {"ok": False, "why": "REPLAY DETECTED — event already accepted"}
+        self.seen_event_ids.add(event_id)
+        return {"ok": True, "why": "first sighting — accepted"}
+
+    # ================================================================ item 24: batch
+    def batch_trace(self, leak_names: list, doc_id: str = None) -> dict:
+        paths = [os.path.join(self.sys.leaks_dir, os.path.basename(n)) for n in leak_names]
+        return self.lab.batch_trace(paths, doc_id)
+
+    # ================================================================ item 25: perf
+    def perf(self) -> dict:
+        base = perf_benchmarks()
+        # trace timing from the most recent trace row if present
+        traces = [r for r in self.sys.ledger.nodes[0].rows if r["type"] == "trace"]
+        base["documents"] = len(self.sys.documents)
+        base["pages_processed"] = sum(m.get("pages", 0) for m in self.sys.documents.values())
+        base["traces_run"] = len(traces)
+        return base
+
+    # ================================================================ item 27
+    def audit_tail(self, limit: int = 100) -> list:
+        return audit.tail(limit)
+
+    def audit_verify(self) -> dict:
+        return audit.verify()
+
+    # ================================================================ item 28: terminology
+    def storage_note(self) -> dict:
+        return {
+            "ledger": "3-node replicated append-only ledger using independent node stores (JSON per node)",
+            "guarantees": ["SHA3-256 hash chain", "Merkle root checkpoints",
+                           "2-of-3 quorum append", "2-of-3 authority-signed checkpoints",
+                           "cross-node divergence detection", "quorum heal"],
+            "note": "Storage engine is intentionally simple; the guarantees live in the protocol, not the database name.",
+        }

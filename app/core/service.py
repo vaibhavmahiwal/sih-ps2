@@ -12,6 +12,7 @@ import io
 import json
 import os
 import secrets
+import struct
 import time
 
 import fitz
@@ -45,6 +46,36 @@ def _atomic_json(path: str, obj) -> None:
 
 def unb64(s: str) -> bytes:
     return base64.b64decode(s)
+
+
+# ------------------------------------------------------- .dek file framing
+# The authority-sealed DEK file holds (ct_a, wrap_a), both RANDOM bytes.
+# v2 stored them as ct_a + b"||" + wrap_a and split on first b"||" — but random
+# ciphertext contains 0x7C7C ~2.7% of the time, silently truncating ct_a and
+# killing decaps with a confusing type error (measured 8/300 seals). v3 frames
+# as MAGIC + u32-be ct length + ct_a + wrap_a. Readers accept v3, migrate v2.
+_DEK_MAGIC = b"TSK1"
+
+
+def _write_dek_file(path: str, ct_a: bytes, wrap_a: bytes) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(_DEK_MAGIC + struct.pack(">I", len(ct_a)) + ct_a + wrap_a)
+    os.replace(tmp, path)
+
+
+def _read_dek_parts(blob: bytes):
+    """Split a .dek blob → (ct_a, wrap_a, migrated). v3 exact; v2 best-effort
+    (caller must re-seal when migrated=True: the split may already be wrong,
+    so v2 files are only trusted after a successful open_dek)."""
+    if blob[:4] == _DEK_MAGIC and len(blob) >= 8:
+        (n,) = struct.unpack(">I", blob[4:8])
+        if 0 < n <= len(blob) - 8:
+            return blob[8:8 + n], blob[8 + n:], False
+    if b"||" in blob:  # v2 legacy
+        ct_a, wrap_a = blob.split(b"||", 1)
+        return ct_a, wrap_a, True
+    return None, blob, True  # v1 legacy: raw 32-byte DEK
 
 
 class TraceSealSystem:
@@ -151,12 +182,13 @@ class TraceSealSystem:
         dek = secrets.token_bytes(32)
         ct = aes_gcm_encrypt(dek, pdf_bytes)
         # DEK at rest is SEALED under the authority's ML-KEM key (improvement #1):
-        # the .dek file on disk stores ct_a + wrap_a — ciphertext, never the key.
+        # the .dek file stores a magic+length-framed (ct_a, wrap_a) blob —
+        # ciphertext, never the key. (Never a magic separator: random ct bytes
+        # contain b"||" ~2.7% of the time, which corrupted the old layout.)
         ss_a, ct_a, wrap_a = seal_dek(dek, self.authority.ek)
         with open(os.path.join(self.docs_dir, f"{doc_id}.ct"), "wb") as f:
             f.write(ct)
-        with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "wb") as f:
-            f.write(ct_a + b"||" + wrap_a)
+        _write_dek_file(os.path.join(self.docs_dir, f"{doc_id}.dek"), ct_a, wrap_a)
         self.dek_seals[doc_id] = {"ct_a": b64(ct_a), "wrap_a": b64(wrap_a)}
         # clean 150-dpi reference renders — the tracer's trusted geometry source,
         # one per page (multi-page marking buys √n_pages detection gain)
@@ -174,20 +206,24 @@ class TraceSealSystem:
         return {"doc_id": doc_id, "doc_hash": doc_hash.hex()[:16] + "…", "aes": "AES-256-GCM"}
 
     def _open_dek_at_rest(self, doc_id: str) -> bytes:
-        """Unwrap the DEK via the authority ML-KEM key. Legacy docs (plaintext
-        32-byte .dek) are detected by file length, unwrapped directly, and
-        RE-SEALED so a restart never downgrades them again."""
-        with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "rb") as f:
+        """Unwrap the DEK via the authority ML-KEM key. Legacy .dek layouts
+        (v1 raw 32-byte DEK, v2 ct_a||wrap_a split) are migrated to v3 framing
+        on first successful touch, so a restart never downgrades them again."""
+        dek_path = os.path.join(self.docs_dir, f"{doc_id}.dek")
+        with open(dek_path, "rb") as f:
             blob = f.read()
-        if b"||" in blob:  # v2 sealed form: ct_a || wrap_a
-            ct_a, wrap_a = blob.split(b"||", 1)
-            return open_dek(self.authority.dk, ct_a, wrap_a)
-        dek = blob  # legacy: DEK sat at rest — re-seal immediately
-        ss_a, ct_a, wrap_a = seal_dek(dek, self.authority.ek)
-        with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "wb") as f:
-            f.write(ct_a + b"||" + wrap_a)
+        ct_a, wrap_a, migrated = _read_dek_parts(blob)
+        if ct_a is None:  # v1 legacy: DEK sat at rest — seal immediately
+            dek = wrap_a
+            ss_a, ct_a, wrap_a = seal_dek(dek, self.authority.ek)
+            _write_dek_file(dek_path, ct_a, wrap_a)
+            self.dek_seals[doc_id] = {"ct_a": b64(ct_a), "wrap_a": b64(wrap_a)}
+            self._save_state()
+            return dek
+        dek = open_dek(self.authority.dk, ct_a, wrap_a)  # raises if a v2 split lied
+        if migrated:  # v2 file survived the open → split was correct; migrate
+            _write_dek_file(dek_path, ct_a, wrap_a)
         self.dek_seals[doc_id] = {"ct_a": b64(ct_a), "wrap_a": b64(wrap_a)}
-        self._save_state()
         return dek
 
     def distribute(self, doc_id: str, rid: str) -> dict:
@@ -204,8 +240,7 @@ class TraceSealSystem:
         # (it holds the decapsulation key); the newest seal is what ships and its
         # secret rides in escrow as the DEK-recovery envelope for this recipient.
         ss_a, ct_a, wrap_a = seal_dek(dek, self.authority.ek)
-        with open(os.path.join(self.docs_dir, f"{doc_id}.dek"), "wb") as f:
-            f.write(ct_a + b"||" + wrap_a)
+        _write_dek_file(os.path.join(self.docs_dir, f"{doc_id}.dek"), ct_a, wrap_a)
         self.dek_seals[doc_id] = {"ct_a": b64(ct_a), "wrap_a": b64(wrap_a)}
         ss, ct = self.authority.encaps_for(rid, doc_id)  # recipient ss → 2-of-3 escrow
         wrap = bytes(a ^ b for a, b in zip(hkdf(ss, doc_hash + b"dek-wrap", 32), dek))

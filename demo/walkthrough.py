@@ -29,6 +29,16 @@ def step(n, title, why):
 
 step(0, "SYSTEM STATUS — boot check",
      "The 3-node replicated ledger boots EMPTY. Every action from here on becomes a tamper-evident row on all 3 nodes.")
+TOK = call("/api/login", {"username": "admin", "password": "admin_pass"})["token"]
+print("  logged in as admin (single-operator demo)")
+
+
+def authed(body):
+    body = dict(body or {})
+    body["token"] = TOK
+    return body
+
+
 st = call("/api/status", method="GET")
 for k, v in st["ledger"].items():
     print(f"  {k}: rows={v['rows']} online={v['online']} checkpoints={v['checkpoints']}")
@@ -47,14 +57,14 @@ step(2, "ENROLL recipients A, B, C",
      "ML-KEM-768 (encapsulation). Private keys stay in storage/users/<rid>.json; only public keys are registered. "
      "No simulation — FIPS 203/204.")
 for rid in ("A", "B", "C"):
-    call("/api/enroll", {"rid": rid})
+    call("/api/enroll", authed({"rid": rid}))
     print(f"  {rid}: enrolled — ML-DSA-65 + ML-KEM-768 keypairs generated")
 
 step(3, "DISTRIBUTE to B (envelope encryption)",
      "Authority encapsulates fresh for B: ss_i never leaves the KEM module and is sealed 2-of-3 (Shamir) for "
      "forensic recovery. B receives kem_ct_i + wrap_i = HKDF(ss_i) XOR DEK. One content ciphertext is shared; "
      "the DEK travels wrapped per-recipient.")
-r = call("/api/distribute", {"doc_id": doc_id, "rid": "B"})
+r = call("/api/distribute", authed({"doc_id": doc_id, "rid": "B"}))
 print(f"  {r['ml_kem']} | {r['dek']}")
 print(f"  escrow: {r['escrow']}")
 
@@ -64,7 +74,7 @@ step(4, "B DECRYPTS — the attestation + render gate",
      "density-auto alpha, PSNR ~44 dB). B signs a canonical 90-byte attestation with their ML-DSA-65 key. "
      "RENDER GATE: the PDF is only released AFTER the ledger ACKs (2-of-3) — no ACK, no leakable pixels. "
      "The station then co-signs the trusted time (payload v2).")
-d = call("/api/decrypt", {"doc_id": doc_id, "rid": "B"})
+d = call("/api/decrypt", authed({"doc_id": doc_id, "rid": "B"}))
 print(f"  copy released : {d['saved_as']}")
 print(f"  session       : {d['session_id'][:16]}…  PN-commit {d['pn_commit']}")
 print(f"  watermark     : {d['watermark']['psnr_db']} dB · {d['watermark']['cells']} cells · "
@@ -77,7 +87,7 @@ saved = d["saved_as"]
 step(5, "LEAK — play the insider (JPEG-30)",
      "B forwards the copy; a leaker re-compresses it at quality 30. The artifact stays a PDF container so the "
      "tracer re-renders it on the exact reference grid — the realistic 'forwarded file' channel.")
-r = call("/api/leak", {"saved_as": saved, "attack": "jpeg30"})
+r = call("/api/leak", authed({"saved_as": saved, "attack": "jpeg30"}))
 print(f"  leaked artifact: {r['leak']}")
 
 step(6, "TRACE — THE MONEY SHOT",
@@ -85,7 +95,7 @@ step(6, "TRACE — THE MONEY SHOT",
      "candidate's PN from ledger fields (patterns are never stored); (3) applies the SAME ±2px re-sync search "
      "to every candidate (fair); (4) z-scores against a wrong-PN null; (5) verdict needs z ≥ 6σ AND ≥2σ margin "
      "over the runner-up. Then the proof chain: signature → PN commitment → station receipt → checkpoint → margin.")
-t = call("/api/trace", {"leak_name": r["leak"]})
+t = call("/api/trace", authed({"leak_name": r["leak"]}))
 b = t["best"]
 print(f"  VERDICT : {t['verdict']}  →  {b['recipient']} / session {b['session']}")
 print(f"  z = {b['z']}σ  (T=6σ) · runner-up {t['runner_up_z']}σ · null-max {t['null_max_abs_z']}σ "
@@ -97,19 +107,19 @@ for k, v in t["proof_chain"].items():
 step(7, "NEGATIVE CASE — screenshot → UNATTRIBUTED",
      "Honesty beat: a hostile capture lands below threshold. We NEVER accuse on a weak match — saying this "
      "before a judge asks is the whole point.")
-r2 = call("/api/leak", {"saved_as": saved, "attack": "screenshot"})
-t2 = call("/api/trace", {"leak_name": r2["leak"]})
+r2 = call("/api/leak", authed({"saved_as": saved, "attack": "screenshot"}))
+t2 = call("/api/trace", authed({"leak_name": r2["leak"]}))
 z = t2["best"]["z"] if t2.get("best") else "—"
 print(f"  VERDICT : {t2['verdict']}  (best z = {z}σ < T=6σ) — no accusation")
 
 step(8, "EVIL-ADMIN ATTACK LAB — tamper, heal, forge",
      "A rogue admin edits node0: the chain breaks at the EXACT row and cross-node comparison flags divergence. "
      "The other two nodes rebuild node0 (quorum heal). A forged checkpoint (1 stolen + 1 rogue key) fails 2-of-3.")
-r = call("/api/tamper", {"kind": "delete", "node": 0})
+r = call("/api/tamper", authed({"kind": "delete", "node": 0}))
 print(f"  delete row   → {r['why']}")
-r = call("/api/heal", {"node": 0})
+r = call("/api/heal", authed({"node": 0}))
 print(f"  heal node0   → {r['why']}")
-r = call("/api/tamper", {"kind": "forged_checkpoint"})
+r = call("/api/tamper", authed({"kind": "forged_checkpoint"}))
 print(f"  forged cp    → {r['why']}")
 
 step(9, "FINAL STATUS — all nodes verify",
