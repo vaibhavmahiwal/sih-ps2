@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Renderer v2 — Unicode font (Arial Unicode) + markdown marker stripping.
-Fixes BUG6: sigma/alpha/arrows/checkmarks print correctly; no literal ** or backticks."""
+Fixes BUG6: sigma/alpha/arrows/checkmarks print correctly; no literal ** or backticks.
+
+Usage: render_doc2.py [SRC.md] [OUT.pdf] [footer text]
+Defaults render the v3.1 architecture doc (kept for bench compatibility)."""
 import re
+import sys
 import fitz
 
-SRC = "/Users/saarthaknigam/sih26237-2.0/ARCHITECTURE_V3.1.md"
-OUT = "/Users/saarthaknigam/sih26237-2.0/TraceSeal_Architecture_V3.1.pdf"
+SRC = sys.argv[1] if len(sys.argv) > 1 else "/Users/saarthaknigam/sih26237-2.0/ARCHITECTURE_V3.1.md"
+OUT = sys.argv[2] if len(sys.argv) > 2 else "/Users/saarthaknigam/sih26237-2.0/TraceSeal_Architecture_V3.1.pdf"
+FOOTER = sys.argv[3] if len(sys.argv) > 3 else "TraceSeal v3.1 — SIH 2026 · SIH26237 · Post-Review Corrected Architecture"
 
 UNI = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
 UNI_BOLD = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
@@ -178,8 +183,7 @@ for pno in range(len(doc)):
     p = doc[pno]
     p.insert_text((W / 2 - 12, H - 24), f"{pno + 1} / {len(doc)}",
                   fontname=uni_name, fontsize=8, color=GRAY)
-doc[0].insert_text((M, H - 38),
-    "TraceSeal v3.1 — SIH 2026 · SIH26237 · Post-Review Corrected Architecture",
+doc[0].insert_text((M, H - 38), FOOTER,
     fontname=uni_name, fontsize=7.5, color=GRAY)
 
 # subset embedded fonts to used glyphs only (Arial Unicode is ~22 MB whole)
