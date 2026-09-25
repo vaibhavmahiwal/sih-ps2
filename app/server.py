@@ -92,6 +92,18 @@ def api_decrypt(req: DecryptReq):
         raise HTTPException(404, f"not distributed / unknown: {e}")
     except RuntimeError as e:
         raise HTTPException(409, str(e))
+    except ValueError as e:
+        # AES-GCM MAC failure = DEK unwrap produced garbage: the recipient's
+        # keys were rotated after distribution (or the .ct was tampered with).
+        # Never a 500 — tell the operator to redistribute and retry.
+        raise HTTPException(409, f"decrypt failed ({e}). Keys rotated after distribution? "
+                                 f"Click Distribute → {req.rid.strip().upper()} again, then Decrypt.")
+
+
+@app.get("/health")
+@app.get("/api/health")
+def api_health():
+    return {"ok": True, "service": "traceseal", "ledger": SYSTEM.ledger.status()}
 
 
 @app.post("/api/leak")
@@ -149,8 +161,14 @@ def api_heal(req: HealReq):
 @app.get("/api/upload_demo")
 @app.post("/api/upload_demo")
 def api_upload_demo():
-    """Publish the built-in classified demo brief (same asset as demo/run_demo.py)."""
+    """Publish the built-in classified demo brief (same asset as demo/run_demo.py).
+    Idempotent: re-clicking returns the ALREADY-published brief instead of
+    creating a second document (duplicate docs made the guided flow ambiguous)."""
     from demo.run_demo import fitz_make_pdf
+    for doc_id, meta in SYSTEM.documents.items():
+        if meta.get("name") == "classified_mission_brief.pdf":
+            return {"doc_id": doc_id, "doc_hash": meta["doc_hash"][:16] + "…",
+                    "aes": "AES-256-GCM", "note": "existing demo brief reused (already published)"}
     return SYSTEM.upload_document("classified_mission_brief.pdf", fitz_make_pdf())
 
 
@@ -163,6 +181,20 @@ def api_status():
         for d in (SYSTEM.documents[doc_id] | {"doc_id": doc_id}
                   for doc_id in SYSTEM.documents)
     ]
+
+    def _recent(dirpath, limit=12):
+        """Newest PDF artifacts (recipient copies / leaks) — lets the UI rebuild
+        its lists after a page refresh (server is the source of truth)."""
+        try:
+            files = [(os.path.getmtime(os.path.join(dirpath, f)), f)
+                     for f in os.listdir(dirpath) if f.endswith(".pdf")]
+        except OSError:
+            return []
+        files.sort(reverse=True)
+        return [f for _, f in files[:limit]]
+
+    st["copies"] = _recent(USERS_DIR)
+    st["leaks"] = _recent(LEAKS_DIR)
     return st
 
 

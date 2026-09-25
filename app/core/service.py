@@ -33,6 +33,15 @@ def b64(b: bytes) -> str:
     return base64.b64encode(b).decode()
 
 
+def _atomic_json(path: str, obj) -> None:
+    """Write-then-rename: a reader (or a second booting process) can never see a
+    half-written state file — torn writes previously corrupted doc/wrapped state."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f)
+    os.replace(tmp, path)
+
+
 def unb64(s: str) -> bytes:
     return base64.b64decode(s)
 
@@ -85,19 +94,13 @@ class TraceSealSystem:
                 self.dek_seals = json.load(f)
 
     def _save_state(self):
-        with open(os.path.join(self.docs_dir, "index.json"), "w") as f:
-            json.dump(self.documents, f)
+        _atomic_json(os.path.join(self.docs_dir, "index.json"), self.documents)
         raw = {f"{k[0]}||{k[1]}": v for k, v in self.sessions.items()}
-        with open(os.path.join(self.docs_dir, "sessions.json"), "w") as f:
-            json.dump(raw, f)
-        with open(os.path.join(self.docs_dir, "dek_seals.json"), "w") as f:
-            json.dump(self.dek_seals, f)
-        with open(os.path.join(self.docs_dir, "dek_seals.json"), "w") as f:
-            json.dump(self.dek_seals, f)
+        _atomic_json(os.path.join(self.docs_dir, "sessions.json"), raw)
+        _atomic_json(os.path.join(self.docs_dir, "dek_seals.json"), self.dek_seals)
         # persist authority (keys + escrow + registry) — restart-safe tracing.
         ap = self._authority_path()
-        with open(ap, "w") as f:
-            json.dump(self.authority.to_dict(), f)
+        _atomic_json(ap, self.authority.to_dict())
         try:
             os.chmod(ap, 0o600)
         except Exception:
@@ -122,9 +125,23 @@ class TraceSealSystem:
         self.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
         with open(os.path.join(self.users_dir, f"{rid}.json"), "w") as f:
             json.dump({"sk": b64(sk), "dk": b64(dk), "pk": b64(pk), "ek": b64(ek)}, f)
-        self.ledger.append("enroll", {"rid": rid, "pk_sha": hashlib.sha256(pk).hexdigest()[:16]})
+        # Rotating keys invalidates this recipient's existing wraps: every
+        # prior distribute used the OLD ek, so decaps with the new dk would
+        # unwrap garbage and die in AES-GCM (500 MAC error). Drop the stale
+        # wraps (and the legacy bare-rid escrow pointer) so decrypt fails
+        # cleanly with "not distributed" until the doc is redistributed.
+        dropped = 0
+        for doc_id, meta in self.documents.items():
+            if rid in meta.get("wrapped", {}):
+                del meta["wrapped"][rid]
+                dropped += 1
+        self.authority.escrow.pop(rid, None)
+        self.ledger.append("enroll", {"rid": rid, "pk_sha": hashlib.sha256(pk).hexdigest()[:16],
+                                      "rekey": dropped > 0, "stale_wraps_dropped": dropped})
         self._save_state()
-        return {"rid": rid, "status": "enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated)"}
+        note = (f" (re-keyed: {dropped} stale wrap(s) dropped — redistribute to {rid})"
+                if dropped else "")
+        return {"rid": rid, "status": f"enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated){note}"}
 
     # ------------------------------------------------------------ R4/R7: publish + distribute
     def upload_document(self, name: str, pdf_bytes: bytes) -> dict:
