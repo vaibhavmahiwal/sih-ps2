@@ -161,8 +161,14 @@ def api_heal(req: HealReq):
 @app.get("/api/upload_demo")
 @app.post("/api/upload_demo")
 def api_upload_demo():
-    """Publish the built-in classified demo brief (same asset as demo/run_demo.py)."""
+    """Publish the built-in classified demo brief (same asset as demo/run_demo.py).
+    Idempotent: re-clicking returns the ALREADY-published brief instead of
+    creating a second document (duplicate docs made the guided flow ambiguous)."""
     from demo.run_demo import fitz_make_pdf
+    for doc_id, meta in SYSTEM.documents.items():
+        if meta.get("name") == "classified_mission_brief.pdf":
+            return {"doc_id": doc_id, "doc_hash": meta["doc_hash"][:16] + "…",
+                    "aes": "AES-256-GCM", "note": "existing demo brief reused (already published)"}
     return SYSTEM.upload_document("classified_mission_brief.pdf", fitz_make_pdf())
 
 
