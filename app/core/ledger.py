@@ -171,6 +171,24 @@ class LedgerNetwork:
                 n._persist()
         return cp
 
+    def auto_checkpoint(self) -> dict:
+        """Seal a fresh 2-of-3 checkpoint over the current chain (the tracer
+        calls this when the newest attestation predates checkpoint coverage, so
+        a live trace always demonstrates signed Merkle coverage). No-op if empty."""
+        online = [n for n in self.nodes if n.online]
+        if not online:
+            return {"ok": False, "why": "all nodes offline"}
+        up_to = min(len(n.rows) for n in online)
+        if up_to == 0:
+            return {"ok": False, "why": "no rows to cover"}
+        root = self.nodes[0].merkle_root(up_to)
+        cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
+        for n in online:
+            n.checkpoints.append({"up_to_seq": up_to, "root": root, "sigs": cp["sigs"]})
+            n._persist()
+        return {"ok": True, "why": f"checkpoint sealed: up_to={up_to} rows, "
+                                   f"root={root[:12]}…, sigs 2-of-3"}
+
     def latest_checkpoint_covering(self, seq: int):
         """Return the newest checkpoint whose row-count covers `seq`.
         Seq here is the attestation row's seq; coverage is approximated by

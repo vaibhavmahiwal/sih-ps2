@@ -73,6 +73,27 @@ def pack_station_binds(doc_hash: bytes, session_id: bytes, pn_commit: bytes,
     return struct.pack("<32s16s32sQQ", doc_hash, session_id, pn_commit, appended_at, seq)
 
 
+# ---------------------------------------------------------------- DEK seal (at-rest wrap)
+DEK_INFO = b"traceseal-dek-wrap-v1"
+
+
+def seal_dek(dek: bytes, ek: bytes):
+    """Wrap the random content DEK under the AUTHORITY's ML-KEM key.
+    Returns (ss_a, ct_a, wrap_a): the .dek file on disk stores ct_a + wrap_a
+    only — it is inert without the authority decapsulation key OR a 2-of-3
+    escrow release of ss_a. A stolen ciphertext + .dek file no longer yields
+    the document."""
+    ss, ct = ML_KEM_768.encaps(ek)
+    wrap = bytes(a ^ b for a, b in zip(hkdf(ss, DEK_INFO, len(dek)), dek))
+    return ss, ct, wrap
+
+
+def open_dek(dk: bytes, ct: bytes, wrap: bytes) -> bytes:
+    """Authority-side unwrap: decapsulate with the authority key, un-XOR the DEK."""
+    ss = ML_KEM_768.decaps(dk, ct)
+    return bytes(a ^ b for a, b in zip(hkdf(ss, DEK_INFO, len(wrap)), wrap))
+
+
 # ---------------------------------------------------------------- Shamir 2-of-3 (GF(251))
 # Byte encoding: v = byte + 1 (1..250); 0 is never a valid encoding, so a zero
 # secret byte reconstructs unambiguously. Constant (non-random) x-coordinates
@@ -138,6 +159,9 @@ class Authority:
             pk, sk = ML_DSA_65.keygen()
             self.keys.append((f"AUT{i+1}", pk, sk))
         self.pks = {aid: pk for aid, pk, _ in self.keys}
+        # authority KEM keypair: seals every content DEK at rest (the .dek file
+        # is ciphertext; the unwrapping key lives here / on an HSM in production)
+        self.ek, self.dk = ML_KEM_768.keygen()
         self.escrow = {}          # "doc||rid" or legacy "rid" -> {"sealed":..., "policy":...}
         self.registry = {}        # recipient_id -> {"pk":..., "ek":..., "status":...}
 
@@ -147,6 +171,7 @@ class Authority:
         b64 = lambda b: base64.b64encode(b).decode()
         return {
             "keys": [{"id": aid, "pk": b64(pk), "sk": b64(sk)} for aid, pk, sk in self.keys],
+            "ek": b64(self.ek), "dk": b64(self.dk),
             "escrow": self.escrow,
             "registry": {rid: {"pk": b64(v["pk"]), "ek": b64(v["ek"]),
                                "status": v.get("status", "ACTIVE")}
@@ -163,6 +188,10 @@ class Authority:
             obj.__init__()
             return obj
         obj.pks = {aid: pk for aid, pk, _ in obj.keys}
+        if d.get("ek") and d.get("dk"):
+            obj.ek, obj.dk = unb64(d["ek"]), unb64(d["dk"])
+        else:
+            obj.ek, obj.dk = ML_KEM_768.keygen()
         obj.escrow = d.get("escrow", {})
         obj.registry = {rid: {"pk": unb64(v["pk"]), "ek": unb64(v["ek"]),
                               "status": v.get("status", "ACTIVE")}
@@ -207,7 +236,11 @@ class Authority:
                          {"id": "ROGUE", "sig": base64.b64encode(secrets.token_bytes(3309)).decode()}]}
 
     # -- escrow (review BUG 1) -------------------------------------------
-    def escrow_ss(self, recipient_id: str, ss: bytes, ek: bytes, pk: bytes, doc_id: str = None):
+    def escrow_ss(self, recipient_id: str, ss: bytes, ek: bytes, pk: bytes = None,
+                  doc_id: str = None, ss_extra: bytes = None):
+        """Seal `ss` (and optionally `ss_extra`, e.g. the DEK-seal secret for the
+        same doc) under Shamir 2-of-3. pk=None entries (DEK seals) do not touch
+        the recipient registry."""
         shares = shamir_split(ss, 2, 3)
         sealed = {
             "policy": "2-of-3",
@@ -217,18 +250,24 @@ class Authority:
             "doc_id": doc_id,
             "rid": recipient_id,
         }
+        if ss_extra is not None:
+            sealed["extra"] = [s.hex() for s in shamir_split(ss_extra, 2, 3)]
+            sealed["extra_check"] = hkdf(ss_extra, b"escrow-check", 16).hex()
         import json
         key = self._escrow_key(recipient_id, doc_id)
         self.escrow[key] = {"sealed": json.dumps(sealed), "policy": "2-of-3"}
         # keep legacy bare-rid pointer for single-doc installs
         if doc_id:
             self.escrow[recipient_id] = self.escrow[key]
-        self.registry[recipient_id] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
+        if pk is not None:
+            self.registry[recipient_id] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
 
     def escrow_release(self, recipient_id: str, authorized_by: str, case_id: str,
                        doc_id: str = None) -> bytes:
         """Reconstruct ss_i from any 2 of 3 shares (2-of-3 policy).
-        Caller MUST write an audit row — see service.release_and_audit()."""
+        Also reconstructs the escrowed `extra` secret when present (the DEK-seal
+        secret rides in the same Shamir envelope — improvement #1b).
+        Caller MUST write an audit row — see service.trace_leak()."""
         import json
         key = self._escrow_key(recipient_id, doc_id)
         rec = self.escrow.get(key) or self.escrow.get(recipient_id)
@@ -238,7 +277,22 @@ class Authority:
         pairs = [(s["x"], bytes.fromhex(s["data"])) for s in sealed["shares"]]
         ss = shamir_combine(pairs[:2])
         assert hkdf(ss, b"escrow-check", 16).hex() == sealed["check"], "escrow corruption"
-        return ss
+        ss_extra = None
+        if sealed.get("extra"):
+            ex_pairs = [(i + 1, bytes.fromhex(h)) for i, h in enumerate(sealed["extra"])]
+            ss_extra = shamir_combine(ex_pairs[:2])
+        return ss, ss_extra
+
+    def escrow_extra_check(self, recipient_id: str, doc_id: str = None):
+        """Stored escrow-check of the `extra` secret (DEK-seal), or None."""
+        import json
+        rec = self.escrow.get(self._escrow_key(recipient_id, doc_id))
+        if not rec:
+            return None
+        try:
+            return json.loads(rec["sealed"]).get("extra_check")
+        except Exception:
+            return None
 
     # -- KEM ---------------------------------------------------------------
     def encaps_for(self, recipient_id: str, doc_id: str = None):
