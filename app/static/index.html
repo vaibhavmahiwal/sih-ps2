@@ -36,7 +36,8 @@
        border-color:#31456e;box-shadow:0 -6px 18px rgba(0,0,0,.25)}
   .tab.active .tn{background:var(--cyan);border-color:var(--cyan);color:#04121c;font-weight:700}
   .tab.done .tn{background:#123c30;border-color:#1f6f52;color:var(--green)}
-  .panel{display:none;max-width:1240px;margin:0 auto;padding:18px 22px 70px}
+  .panel{display:none;max-width:1240px;margin:0 auto;padding:18px 22px 230px}
+  .dock.min ~ main .panel, body.dockmin .panel{padding-bottom:100px}
   .panel.active{display:block}
   .panelhead{font-size:12px;color:var(--dim);letter-spacing:.14em;text-transform:uppercase;margin-bottom:12px}
   .nextrow{margin-top:14px;display:flex;justify-content:flex-end}
@@ -97,10 +98,23 @@
   .rank.top{border-color:#1f6f52;background:#0b2019}
   .rank .who{min-width:110px;color:var(--ink)}
   .rank .z{margin-left:auto;color:var(--cyan)}
-  .log{background:#080d1a;border:1px solid var(--line);border-radius:10px;padding:10px;height:240px;
-       overflow:auto;font-size:11px;color:#9fb4da}
   .log div{padding:1px 0}
   .log .t{color:var(--dim)} .log .g{color:var(--green)} .log .r{color:var(--red)} .log .c{color:var(--cyan)}
+  /* ============ CONSOLE DOCK (visible on every tab) ============ */
+  .dock{position:fixed;bottom:0;left:0;right:0;z-index:30;background:#080d1a;
+        border-top:1px solid var(--line);box-shadow:0 -10px 30px rgba(0,0,0,.45)}
+  .dockhead{display:flex;align-items:center;gap:12px;padding:7px 18px;cursor:pointer;user-select:none}
+  .dockhead .dtitle{font-size:10px;letter-spacing:.18em;color:var(--dim)}
+  .dockhead .dlive{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);
+        animation:pulse 2s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .dockhead .dlast{flex:1;font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;
+        text-overflow:ellipsis}
+  .dockhead .chev{color:var(--dim);font-size:11px;transition:.2s}
+  .dock.min .chev{transform:rotate(180deg)}
+  .dockbody{height:150px;overflow-y:auto;overflow-x:hidden;padding:2px 18px 10px;font-size:11px;color:#9fb4da}
+  .dock.min .dockbody{display:none}
+  .dlast.g{color:var(--green)} .dlast.r{color:var(--red)} .dlast.c{color:var(--cyan)}
   .hint{color:var(--dim);font-size:10.5px;margin-top:8px;line-height:1.5}
   iframe{width:100%;height:420px;border:1px solid var(--line);border-radius:10px;background:#fff}
   .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -236,10 +250,6 @@
         <div class="feed" id="feed"></div>
         <div class="hint">append → quorum ack (≥2/3) → station time · checkpoints 2-of-3 signed · escrow access audited on-chain</div>
       </div>
-      <div class="card">
-        <h2>Console</h2>
-        <div class="log" id="log"></div>
-      </div>
     </div>
     <div>
       <div class="card">
@@ -260,10 +270,28 @@
   </div>
 </section>
 
+<!-- ============ CONSOLE DOCK — fixed, visible on every tab ============ -->
+<div class="dock" id="dock">
+  <div class="dockhead" onclick="toggleDock()">
+    <span class="dlive"></span>
+    <span class="dtitle">CONSOLE · LIVE</span>
+    <span class="dlast" id="dockLast">—</span>
+    <span class="chev" id="dockChev">▾</span>
+  </div>
+  <div class="dockbody log" id="log"></div>
+</div>
+
 <script>
 let COPIES = [], LEAKS = [], DOCS = [];
 let TRACE_DONE = false;
 const $ = id => document.getElementById(id);
+function toggleDock(){
+  $("dock").classList.toggle("min");
+  const min = $("dock").classList.contains("min");
+  document.body.classList.toggle("dockmin", min);
+  try{ localStorage.setItem("ts_dock_min", min?"1":"0"); }catch(e){}
+}
+try{ if(localStorage.getItem("ts_dock_min")==="1") toggleDock(); }catch(e){}
 
 /* ---------------- tabs ---------------- */
 function showTab(n){
@@ -282,8 +310,13 @@ function updateTabs(st){
   });
 }
 
-function log(msg, cls=""){ const d=document.createElement("div"); if(cls)d.className=cls;
-  d.innerHTML=`<span class="t">[${new Date().toLocaleTimeString()}]</span> ${msg}`; $("log").prepend(d); }
+function log(msg, cls=""){
+  const d=document.createElement("div"); if(cls)d.className=cls;
+  d.innerHTML=`<span class="t">[${new Date().toLocaleTimeString()}]</span> ${msg}`;
+  $("log").prepend(d);
+  const last=$("dockLast"); last.textContent=msg.replace(/<[^>]*>/g,"");
+  last.className="dlast "+(cls||"");
+}
 async function api(path, body, isForm){
   const opt = isForm ? {method:"POST", body} : {method:"POST", headers:{"Content-Type":"application/json"},
              body: body?JSON.stringify(body):undefined};
