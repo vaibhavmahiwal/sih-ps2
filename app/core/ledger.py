@@ -122,6 +122,7 @@ class LedgerNetwork:
 
     def __init__(self, authority, dirpath: str):
         self.authority = authority
+        self.dirpath = dirpath  # checkpoints/exports live beside the node stores
         self.nodes = [LedgerNode(i, dirpath) for i in range(3)]
         self.lock = threading.Lock()
         mx = 0
@@ -247,19 +248,32 @@ class LedgerNetwork:
         return out
 
     # -- attack lab ---------------------------------------------------------
+    # (row indexes are clamped: the UI sends row=-1 meaning "a recent row",
+    # and an empty ledger reports honestly instead of IndexError)
     def attack_delete_row(self, node: int, i: int) -> dict:
+        if not self.nodes[node].rows:
+            return {"ok": False, "why": "ledger is empty — publish something first"}
+        i = max(0, min(i, len(self.nodes[node].rows) - 1))
         self.nodes[node].tamper_delete(i)
         return self._detection(node)
 
     def attack_edit_row(self, node: int, i: int) -> dict:
+        if not self.nodes[node].rows:
+            return {"ok": False, "why": "ledger is empty — publish something first"}
+        i = max(0, min(i, len(self.nodes[node].rows) - 1))
         self.nodes[node].tamper_edit(i)
         return self._detection(node)
 
     def attack_reorder(self, node: int, i: int) -> dict:
+        if len(self.nodes[node].rows) < 2:
+            return {"ok": False, "why": "need ≥2 rows to reorder — publish something first"}
+        i = max(0, min(i, len(self.nodes[node].rows) - 2))
         self.nodes[node].tamper_reorder(i)
         return self._detection(node)
 
     def attack_truncate_tail(self, node: int) -> dict:
+        if not self.nodes[node].rows:
+            return {"ok": False, "why": "ledger is empty — publish something first"}
         self.nodes[node].tamper_truncate_tail()
         return self._detection(node)
 
@@ -338,6 +352,9 @@ class LedgerNetwork:
         """Item 18 — the full DR drill, one call:
         corrupt node0 (edit) → detect → heal from healthy majority → verify
         chain + Merkle checkpoints → node rejoins → cluster healthy."""
+        if len(self.nodes[0].rows) < 2:
+            return {"ok": False, "steps": [],
+                    "why": "need ≥2 ledger rows to drill recovery — publish something first"}
         steps = []
         victim = 0
         r = self.attack_edit_row(victim, max(0, len(self.nodes[victim].rows) - 2))
@@ -382,8 +399,7 @@ class LedgerNetwork:
             "chain_length": len(self.nodes[0].rows),
         }
         import os as _os
-        out_dir = _os.path.join(_os.path.dirname(_os.path.dirname(
-            _os.path.dirname(_os.path.abspath(__file__)))), "storage", "checkpoints")
+        out_dir = _os.path.join(_os.path.dirname(self.dirpath), "checkpoints")
         _os.makedirs(out_dir, exist_ok=True)
         out = _os.path.join(out_dir, f"checkpoint_{up_to:06d}.json")
         with open(out, "w") as f:

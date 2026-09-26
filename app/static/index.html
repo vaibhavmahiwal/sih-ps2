@@ -191,6 +191,25 @@
     <div class="hint">One content ciphertext is shared; the DEK travels wrapped per recipient (HKDF(ss_i)⊕DEK).
       The recovery secret is Shamir-split 2-of-3 — a single admin can reconstruct nothing.</div>
   </div>
+  <div class="card">
+    <h2>Document policy (classification · recipients · expiry · session cap)</h2>
+    <div class="row"><select id="polDoc"></select></div>
+    <div class="row">
+      <select id="polClass">
+        <option>PUBLIC</option><option>INTERNAL</option><option>CONFIDENTIAL</option>
+        <option selected>SECRET</option><option>TOP_SECRET</option>
+      </select>
+      <input id="polRids" placeholder="recipients, e.g. A,B,C"/>
+    </div>
+    <div class="row">
+      <input id="polDays" type="number" value="30" title="valid days"/>
+      <input id="polMax" type="number" value="0" title="max sessions (0 = unlimited)"/>
+      <button class="primary" onclick="polSet()">Set policy</button>
+    </div>
+    <div class="row"><button onclick="polView()">View policy</button></div>
+    <div id="polOut" class="hint">publish a document first…</div>
+    <div class="hint">Decrypt enforces this: expiry, allow-list and session cap deny with ledger-visible codes. Distributing auto-authorizes the recipient.</div>
+  </div>
   <div class="nextrow"><button class="next" onclick="showTab(3)">Next: Decrypt →</button></div>
 </section>
 
@@ -205,6 +224,11 @@
     </div>
     <div id="lastCopy" class="hint">no copies yet — every copy gets a fresh session watermark,
       released ONLY after the ledger ACKs the signed attestation.</div>
+  </div>
+  <div class="card">
+    <h2>Recipient dashboard (what can I open?)</h2>
+    <div class="row"><select id="dashRid"></select><button onclick="dashView()">Show</button></div>
+    <div id="dashOut" class="hint">pick a recipient…</div>
   </div>
   <div class="nextrow"><button class="next" onclick="showTab(4)">Next: Leak →</button></div>
 </section>
@@ -255,6 +279,38 @@
     <h2>Leaked artifacts</h2>
     <div id="leakTable" class="hint">none yet</div>
   </div>
+
+  <div class="card">
+    <h2>Investigation case (evidence → approval → gated trace → report)</h2>
+    <div class="row">
+      <input id="caseReason" placeholder="reason / incident"/>
+      <button class="primary" onclick="caseCreate()">Create case</button>
+    </div>
+    <div class="row"><select id="caseSel"></select><button onclick="caseRefresh()">Refresh</button></div>
+    <div class="row"><button onclick="evFromLeak()">File selected leak as evidence</button></div>
+    <div class="row">
+      <input id="escReason" placeholder="escrow reason"/>
+      <button onclick="escReq()">Request escrow</button>
+    </div>
+    <div class="row">
+      <input id="escReqId" placeholder="ESC-xxx"/>
+      <input id="escUser" placeholder="authority user" value="authority"/>
+      <button onclick="escApprove()">Approve (2 needed)</button>
+    </div>
+    <div class="row"><button class="primary" onclick="caseTrace()">Run gated trace</button></div>
+    <div class="row">
+      <button onclick="repJson()">Report JSON</button>
+      <button onclick="repPdf()">Report PDF</button>
+    </div>
+    <div id="caseOut" class="hint">no case yet — create one, file the leak above as evidence, get 2 approvals, trace.</div>
+    <div class="hint">Trace refuses until the escrow board approves (2-of-3). Every step lands on the ledger + audit log.</div>
+  </div>
+
+  <div class="card">
+    <h2>Watermark visualization (why the tracer believes it)</h2>
+    <div class="row"><button onclick="vizShow()">Visualize selected leak</button></div>
+    <div id="vizOut" class="hint">top: reference · middle: leak · bottom: correlation heat.</div>
+  </div>
 </section>
 
 <!-- ============ PANEL 6 ============ -->
@@ -284,6 +340,39 @@
         <div class="row"><button onclick="heal()">Quorum heal node0</button></div>
         <div class="kv" style="margin-top:8px"><span>last attack result</span><b id="tamperOut">—</b></div>
         <div class="hint">Watch the chain break at the exact row — then heal from the other two nodes.</div>
+      </div>
+    </div>
+  </div>
+  <div class="split">
+    <div>
+      <div class="card">
+        <h2>Ledger health + node lifecycle</h2>
+        <div class="row">
+          <select id="nodeSel"><option value="0">node0</option><option value="1">node1</option><option value="2">node2</option></select>
+          <button class="danger" onclick="nodeState(false)">Take OFFLINE</button>
+          <button onclick="nodeState(true)">Rejoin</button>
+        </div>
+        <div class="row"><button onclick="recTest()">Run recovery drill</button></div>
+        <div class="row"><button onclick="cpExport()">Export checkpoint file</button></div>
+        <div id="healthOut" class="hint">…</div>
+        <div class="hint">2/3 online = QUORUM AVAILABLE · 1/3 = WRITE BLOCKED. Try it live.</div>
+      </div>
+      <div class="card">
+        <h2>Performance (measured live)</h2>
+        <div class="row"><button onclick="perfShow()">Measure</button></div>
+        <div id="perfOut" class="hint">…</div>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h2>Forensic attack lab (full matrix)</h2>
+        <div class="row"><button class="primary" onclick="labRun()">Run matrix (~minutes)</button></div>
+        <div id="labOut" class="hint">JPEG 90→10 · resize · crop · shift/rotate/scale · noise · screenshots · multi-hop. Results + CSV/JSON.</div>
+      </div>
+      <div class="card">
+        <h2>Security audit log</h2>
+        <div class="row"><button onclick="auditShow()">Show tail</button></div>
+        <div id="auditOut" class="hint">separate trust domain from the forensic ledger.</div>
       </div>
     </div>
   </div>
@@ -394,6 +483,10 @@ async function refreshDocs(st){
     : `<option value=''>— distribute a document first —</option>`;
   if (openable.some(d=>d.doc_id===prevDoc)) dec.value = prevDoc;
   $("decRid").innerHTML = (st.enrolled||[]).map(r=>`<option>${r}</option>`).join("");
+  const pd = $("polDoc"), prevPol = pd.value;
+  pd.innerHTML = docs.map(d=>`<option value="${d.doc_id}">${d.doc_id} · ${d.name}</option>`).join("") || "<option value=''>—</option>";
+  if (docs.some(d=>d.doc_id===prevPol)) pd.value = prevPol;
+  $("dashRid").innerHTML = (st.enrolled||[]).map(r=>`<option${r==="B"?" selected":""}>${r}</option>`).join("") || "<option value=''>—</option>";
   // distribute area: one labeled row per document
   $("distList").innerHTML = docs.length? "" : "publish a document first…";
   $("distBtns").innerHTML = "";
@@ -500,6 +593,113 @@ async function sealCheckpoint(){
   const r = await api("/api/checkpoint",{});
   $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"ok":"bad";
   log(`⛓ checkpoint: ${r.why}`, r.ok?"c":"r"); refresh();
+}
+async function sealCheckpoint(){
+  const r = await api("/api/checkpoint",{});
+  $("tamperOut").textContent = r.why; $("tamperOut").className = r.ok?"ok":"bad";
+  log(`⛓ checkpoint: ${r.why}`, r.ok?"c":"r"); refresh();
+}
+/* ---------------- policy + dashboards ---------------- */
+async function polSet(){
+  const doc=$("polDoc").value; if(!doc) return;
+  const r = await api("/api/policy",{doc_id:doc, classification:$("polClass").value,
+    allowed_recipients:$("polRids").value.split(",").map(s=>s.trim().toUpperCase()).filter(Boolean),
+    valid_days:parseFloat($("polDays").value)||30, max_sessions:parseInt($("polMax").value)||0});
+  log(`✓ policy on ${doc}: ${r.classification} · ${r.allowed_recipients.join(",")||"nobody"} · cap ${r.max_sessions}`, "g"); polView();
+}
+async function polView(){
+  const doc=$("polDoc").value; if(!doc) return;
+  const p = await fetch("/api/policy?doc_id="+doc+"&token="+encodeURIComponent(TOK)).then(r=>r.json());
+  $("polOut").innerHTML = p.allowed_recipients? `class <b>${p.classification}</b> · allow <b>${p.allowed_recipients.join(",")||"—"}</b> · until <b>${p.valid_until_human}</b> · cap <b>${p.max_sessions||"∞"}</b>${p.expired?' · <b style="color:var(--red)">EXPIRED</b>':''}` : "no policy";
+}
+async function dashView(){
+  const rid=$("dashRid").value||"B";
+  const d = await fetch("/api/recipient/dashboard?rid="+rid+"&token="+encodeURIComponent(TOK)).then(r=>r.json());
+  $("dashOut").innerHTML = d.documents.length? `<table><tr><th>doc</th><th>status</th><th>used</th><th>left</th></tr>`+
+    d.documents.map(x=>`<tr><td><b>${x.doc_id}</b> ${x.classification}</td><td>${x.status}</td><td>${x.sessions_used}</td><td>${x.sessions_remaining??"∞"}</td></tr>`).join("")+`</table>` : "no documents for "+rid;
+}
+/* ---------------- cases + escrow + viz ---------------- */
+async function caseCreate(){
+  const reason=$("caseReason").value.trim()||"suspected leak";
+  const r = await api("/api/case/create",{investigator:(ME||{}).user||"investigator", reason, doc_id:$("decDoc").value||null});
+  log(`✓ case ${r.case_id} OPEN → INVESTIGATING`, "g"); caseRefresh();
+}
+async function caseRefresh(){
+  const l = await fetch("/api/case/list?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>({cases:[]}));
+  $("caseSel").innerHTML = (l.cases||[]).map(c=>`<option value="${c.case_id}">${c.case_id} · ${c.state}</option>`).join("")||"<option value=''>—</option>";
+  const id=$("caseSel").value; if(!id) return;
+  const c = await fetch("/api/case/get?case_id="+id+"&token="+encodeURIComponent(TOK)).then(r=>r.json());
+  $("caseOut").innerHTML = `<b>${c.case_id}</b> ${c.state} · evidence ${c.evidence.length} · escrow ${c.escrow_request||"—"} · final ${c.final_status||"—"}`;
+}
+async function evFromLeak(){
+  const id=$("caseSel").value, leak=$("leakSel").value; if(!id||!leak) return;
+  const r = await api("/api/case/evidence/from-leak",{case_id:id, leak_name:leak});
+  log(`✓ evidence ${r.evidence_id} chained (sha ${r.sha256.slice(0,12)}…)`, "g"); caseRefresh();
+}
+async function escReq(){
+  const id=$("caseSel").value; if(!id) return;
+  const c = await fetch("/api/case/get?case_id="+id+"&token="+encodeURIComponent(TOK)).then(r=>r.json());
+  const ev = (c.evidence||[]).slice(-1)[0]; if(!ev){ log("file evidence first", "r"); return; }
+  const r = await api("/api/escrow/request",{case_id:id, rid:"*", doc_id:c.doc_id||"*", requester:(ME||{}).user||"investigator", reason:$("escReason").value||"trace needs escrow"});
+  $("escReqId").value=r.request_id; log(`✓ escrow ${r.request_id} PENDING — need 2 authority approvals`, "c"); caseRefresh();
+}
+async function escApprove(){
+  const r = await api("/api/escrow/approve",{request_id:$("escReqId").value, authority_user:$("escUser").value||"authority"});
+  log(`✓ approval by ${$("escUser").value} → ${r.status}`, "g"); caseRefresh();
+}
+async function caseTrace(){
+  const id=$("caseSel").value; if(!id) return;
+  const c = await fetch("/api/case/get?case_id="+id+"&token="+encodeURIComponent(TOK)).then(r=>r.json());
+  const ev = (c.evidence||[]).slice(-1)[0]; if(!ev){ log("file evidence first", "r"); return; }
+  const t = await api("/api/case/trace",{case_id:id, evidence_id:ev.evidence_id, doc_id:c.doc_id||null});
+  log(`TRACE ${t.verdict} — best ${(t.best||{}).recipient}/${(t.best||{}).session} ${(t.best||{}).z}σ`, t.verdict==="ATTRIBUTED"?"g":"c"); caseRefresh();
+}
+async function repJson(){
+  const id=$("caseSel").value; if(!id) return;
+  window.open("/api/case/report/json?case_id="+id+"&token="+encodeURIComponent(TOK), "_blank");
+}
+async function repPdf(){
+  const id=$("caseSel").value; if(!id) return;
+  window.open("/api/case/report/pdf?case_id="+id+"&token="+encodeURIComponent(TOK), "_blank");
+}
+async function vizShow(){
+  const leak=$("leakSel").value; if(!leak) return;
+  log("⏳ rendering correlation heat…");
+  const v = await api("/api/viz",{leak_name:leak});
+  $("vizOut").innerHTML = v.images.map(n=>`<div>${n}</div><img src="/api/file/viz/${n}" style="width:100%;border:1px solid var(--line);border-radius:8px"/>`).join("")+`<div class="hint">${v.legend}</div>`;
+}
+/* ---------------- health + lab + perf + audit ---------------- */
+async function nodeState(online){
+  const r = await api("/api/node/state",{node:parseInt($("nodeSel").value)||0, online});
+  log(`♻ ${r.why}`, r.quorum?"g":"r"); refresh(); healthShow();
+}
+async function healthShow(){
+  const h = await fetch("/api/ledger/health?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>null);
+  if(h) $("healthOut").innerHTML = `online <b>${h.online}/3</b> · ${h.write_state} · seq <b>${h.latest_seq}</b> · checkpoints <b>${h.checkpoint_sigs_ok?"VALID":"INVALID"}</b>`;
+}
+async function recTest(){
+  const r = await api("/api/recovery/test",{});
+  log(`♻ recovery drill: ${r.ok?"PASS":"FAIL"} — ${r.steps.map(s=>s.step.split(" ")[0]).join("→")}`, r.ok?"g":"r");
+}
+async function cpExport(){
+  const r = await api("/api/checkpoint/export",{});
+  log(`⛓ exported checkpoint seq ${r.sequence} root ${r.merkle_root.slice(0,12)}…`, "c");
+}
+async function labRun(){
+  const saved=$("copySel").value; if(!saved){ log("decrypt a copy first (tab 3)", "r"); return; }
+  log("⏳ attack matrix running — minutes, watch the log…");
+  const r = await api("/api/attacklab/run",{saved_as:saved});
+  const rows = r.results.map(x=>`<tr><td>${x.attack}</td><td><b>${x.verdict}</b></td><td>${x.z}</td></tr>`).join("");
+  $("labOut").innerHTML = `<table><tr><th>attack</th><th>verdict</th><th>z</th></tr>${rows}</table><div class="hint">${r.files.csv}</div>`;
+  log(`✓ matrix done: ${r.results.length} attacks → ${r.files.csv}`, "g");
+}
+async function perfShow(){
+  const p = await fetch("/api/perf?token="+encodeURIComponent(TOK)).then(r=>r.json());
+  $("perfOut").innerHTML = `KEM enc <b>${p.mlkem768_encaps_ms}ms</b> · dec <b>${p.mlkem768_decaps_ms}ms</b> · DSA sign <b>${p.mldsa65_sign_ms}ms</b> · verify <b>${p.mldsa65_verify_ms}ms</b> · docs <b>${p.documents}</b> · traces <b>${p.traces_run}</b>`;
+}
+async function auditShow(){
+  const a = await fetch("/api/audit/tail?limit=12&token="+encodeURIComponent(TOK)).then(r=>r.json());
+  $("auditOut").innerHTML = (a.events||[]).slice().reverse().map(e=>`<div>${e.seq} · <b>${e.event}</b> · ${e.actor}</div>`).join("")||"empty";
 }
 refresh(); setInterval(refresh, 5000);
 showTab(1);

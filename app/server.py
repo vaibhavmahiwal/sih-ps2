@@ -330,19 +330,29 @@ def api_case_evidence(req: EvidenceReq, file: UploadFile = File(...)):
                                 file.filename, data)
 
 
+@app.post("/api/case/evidence/from-leak")
+def api_case_evidence_from_leak(req: dict):
+    ident = guard(req.get("token", ""), "evidence_upload")
+    leak = os.path.basename(req.get("leak_name", ""))
+    path = os.path.join(LEAKS_DIR, leak)
+    if not os.path.exists(path):
+        raise HTTPException(404, "no such leak artifact")
+    with open(path, "rb") as f:
+        data = f.read()
+    return CORE.evidence_upload(req["case_id"],
+                                req.get("uploader") or ident["user"], leak, data)
+
+
 @app.post("/api/case/trace")
 def api_case_trace(req: CaseTraceReq):
     guard(req.token, "trace")
+    who = ident_user(req.token)
     try:
-        opened = CORE.case_trace(req.case_id, req.evidence_id,
-                                 req.investigator or ident_user(req.token),
-                                 req.doc_id)
+        opened = CORE.case_trace(req.case_id, req.evidence_id, who, req.doc_id)
     except KeyError as e:
         raise HTTPException(404, str(e))
     try:
-        return CORE.case_trace_run(req.case_id, req.evidence_id,
-                                   req.investigator or ident_user(req.token),
-                                   req.doc_id)
+        return CORE.case_trace_run(req.case_id, req.evidence_id, who, req.doc_id)
     except KeyError as e:
         raise HTTPException(404, str(e))
     except PermissionError as e:
@@ -423,6 +433,15 @@ def api_keys_revoke(req: RevokeReq):
         return CORE.revoke(req.rid.strip().upper(), req.reason)
     except KeyError as e:
         raise HTTPException(404, str(e))
+
+
+@app.post("/api/keys/archive")
+def api_keys_archive(req: dict):
+    guard(req.get("token", ""), "keys")
+    try:
+        return CORE.archive_keys(req.get("rid", "").strip().upper())
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
 
 
 # ------------------------------------------------------------------ policy (RBAC)
@@ -594,10 +613,23 @@ def api_reports(token: str):
 
 
 @app.get("/api/file/users/{name}")
-def api_user_file(name: str):
+def api_user_file(name: str, token: str = ""):
+    # Controlled-copy download = the EXPORT path: the document policy governs
+    # it (export_allowed=False → 403). Leak artifacts (/api/file/leaks) are
+    # evidence and stay available to investigators.
+    if token:
+        guard(token, "decrypt")
     p = os.path.join(USERS_DIR, os.path.basename(name))
     if not os.path.exists(p):
         raise HTTPException(404, "no such file")
+    if token:
+        # recipient copies are saved as {RID}_{DOC}_{session}.pdf
+        for doc_id, meta in SYSTEM.documents.items():
+            if f"_{doc_id}_" in name:
+                pol = CORE.policies.get(doc_id)
+                if pol and not pol.get("export_allowed", False):
+                    raise HTTPException(403, f"EXPORT_DENIED_POLICY: {doc_id} "
+                                             "disables export (policy)")
     return FileResponse(p, media_type="application/pdf")
 
 

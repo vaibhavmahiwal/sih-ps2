@@ -81,7 +81,7 @@ RECIPIENT CLIENT (trusted view-only — assumption stated first)
   attestation payload (canonical, 90 B) → ML-DSA-65.sign(recipient_sk)
   viewer REFUSES to render until the ledger ACKs the attestation
         ▼
-LEDGER (append-only, SQLite)
+LEDGER (append-only, 3-node replicated — independent node stores)
   SHA3-256 prev-hash row chain · Merkle root per checkpoint
   checkpoint signed by ≥ 2 of 3 authority keys
   appended_at assigned by ledger station (client clocks not trusted)
@@ -165,7 +165,7 @@ ML-DSA-65 (FIPS 204): keygen 12.0 ms · sign 74.4 ms · verify 13.0 ms. ML-KEM-7
 - **Ledger-controlled timestamps:** client clocks are recorded as reference only. The ledger station assigns `appended_at` (monotonic) and a gapless monotonic `seq` at append. Measured with hostile clocks: client claiming 1970 → stored as reference, order preserved; client claiming far-future → order preserved; session_ts ≤ appended_at enforced. **A recipient cannot lie about when an event happened.**
 - **Withheld attestation (review BUG 5):** on an air-gapped network a recipient could in principle decrypt and never submit the attestation, making the session untraceable. **The viewer refuses to render until the ledger ACKs the attestation** — no render, no leakable pixels. Unacknowledged decryption is indistinguishable from a crashed session, and neither produces a viewable document.
 - **Distribution (build item #1, second review pass):** the PS asks for "blockchain or DLT"; the demo ledger is a single-station hash-chain — tamper-evidence is real and attack-measured, distribution is not. **A 3-node local replicated ledger closes this:** three local processes each hold the full chain, appends require a quorum ack, and each node independently re-verifies the chain + Merkle roots (Fabric RAFT→IBFT remains the production upgrade). Until it runs, the substitution is defended proactively on slides, not left for a judge to discover.
-- Storage: SQLite, append-only; tampering is detectable (chain + Merkle + 2-of-3), which is the property the PS requires.
+- Storage: 3-node replicated append-only ledger using independent node stores (one JSON store per node); tampering is detectable (chain + Merkle + 2-of-3 quorum), which is the property the PS requires. The guarantees live in the protocol, not the database name.
 
 ---
 
