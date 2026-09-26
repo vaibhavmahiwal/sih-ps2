@@ -79,17 +79,17 @@ class TraceSealCore:
         res = self.sys.enroll(rid)
         pk = self.sys.authority.registry[rid]["pk"]
         ek = self.sys.authority.registry[rid]["ek"]
-        # re-fetch the generated keys to seal them (sys.enroll wrote plaintext
-        # user file — v2 additionally seals the same material under a password)
+        # seal the officer's private material from THEIR directory (never the
+        # server-side users/ file, which is public-keys-only since §9).
+        # Sealing itself runs inside client.seal_keys: server code never sees
+        # private bytes, it only gets back the status dict.
+        from .client import seal_keys
         one_time = None
         try:
-            with open(os.path.join(self.sys.users_dir, f"{rid}.json")) as f:
-                u = json.load(f)
-            sk, dk = base64.b64decode(u["sk"]), base64.b64decode(u["dk"])
             pw = password or secrets.token_urlsafe(16)
             if not password:
                 one_time = pw
-            wrap_user_private_key(rid, sk, dk, pw)
+            seal_keys(rid, pw, self.sys.root)
         except Exception:
             pass
         try:
@@ -117,8 +117,10 @@ class TraceSealCore:
         # update authority registry to the new key
         self.sys.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
         with open(os.path.join(self.sys.users_dir, f"{rid}.json"), "w") as f:
-            json.dump({"sk": base64.b64encode(sk).decode(), "dk": base64.b64encode(dk).decode(),
-                       "pk": base64.b64encode(pk).decode(), "ek": base64.b64encode(ek).decode()}, f)
+            json.dump({"pk": base64.b64encode(pk).decode(),
+                       "ek": base64.b64encode(ek).decode()}, f)
+        from .client import store_client_keys
+        store_client_keys(rid, sk, dk, pk, ek, self.sys.root)
         self.sys._save_state()
         audit.record("KEY_ROTATED", rid, key_id=rec["key_id"], reason=reason)
         return rec

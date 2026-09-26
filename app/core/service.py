@@ -139,6 +139,25 @@ class TraceSealSystem:
         if os.path.exists(seals):
             with open(seals) as f:
                 self.dek_seals = json.load(f)
+        self._migrate_user_files()
+
+    def _migrate_user_files(self):
+        """One-way migration to key ownership (§9): legacy users/<RID>.json
+        files holding PRIVATE keys move sk/dk into the officer-owned
+        clients/<RID>/ directory and are rewritten public-only. The move
+        itself runs inside client.py — this method never sees key material.
+        Runs on every boot; already-migrated files are untouched."""
+        from . import client as client_mod
+        if not os.path.isdir(self.users_dir):
+            return
+        for fn in os.listdir(self.users_dir):
+            if not fn.endswith(".json"):
+                continue
+            rid = fn[:-5]
+            if len(rid) != len(rid.strip()) or "/" in rid:
+                continue
+            client_mod.migrate_legacy_user_file(
+                os.path.join(self.users_dir, fn), rid, self.root)
 
     def _save_state(self):
         _atomic_json(os.path.join(self.docs_dir, "index.json"), self.documents)
@@ -167,11 +186,17 @@ class TraceSealSystem:
 
     # ------------------------------------------------------------ R3: enrollment
     def enroll(self, rid: str) -> dict:
+        """Generate the officer's keypairs. KEY OWNERSHIP (§9): private keys go
+        ONLY to storage/clients/<RID>/ (officer-owned, 0600); the server-side
+        users/<RID>.json keeps PUBLIC keys alone. The authority never holds a
+        copy of an officer's ML-DSA private key."""
+        from . import client as client_mod
         pk, sk = ML_DSA_65.keygen()
         ek, dk = ML_KEM_768.keygen()
         self.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
         with open(os.path.join(self.users_dir, f"{rid}.json"), "w") as f:
-            json.dump({"sk": b64(sk), "dk": b64(dk), "pk": b64(pk), "ek": b64(ek)}, f)
+            json.dump({"pk": b64(pk), "ek": b64(ek)}, f)
+        client_mod.store_client_keys(rid, sk, dk, pk, ek, self.root)
         # Rotating keys invalidates this recipient's existing wraps: every
         # prior distribute used the OLD ek, so decaps with the new dk would
         # unwrap garbage and die in AES-GCM (500 MAC error). Drop the stale
@@ -278,34 +303,46 @@ class TraceSealSystem:
 
     # ------------------------------------------------------------ R1/R2/R3: ACK-gated decrypt
     def decrypt_and_mark(self, doc_id: str, rid: str, dpi: int = 150,
-                         alpha: float = None, mode: str = "additive") -> dict:
+                         alpha: float = None, mode: str = None) -> dict:
         """R1+R2+R3 in one atomic flow. THE RENDER GATE (BUG 5): the watermarked
         PDF is produced in-memory, but only released AFTER the ledger ACKs the
         signed attestation. No ACK → no leakable pixels. All pages are marked;
         alpha=None auto-selects the operating point by page density (spec α=10
-        when dense, measured α=24 for sparse briefs)."""
-        with open(os.path.join(self.users_dir, f"{rid}.json")) as f:
-            user = json.load(f)
+        when dense, measured α=24 for sparse briefs).
+
+        KEY OWNERSHIP (§9): decapsulation + signing happen inside
+        OfficerClient, which alone reads storage/clients/<RID>/. This method
+        never touches officer private keys — it verifies the attestation
+        against the REGISTERED PUBLIC key before appending (a malformed client
+        package cannot pollute the ledger)."""
+        from . import client as client_mod
+        try:
+            wrapped = self.documents[doc_id]["wrapped"][rid]
+        except KeyError:
+            raise KeyError(f"not distributed: {doc_id} → {rid}")
         meta = self.documents[doc_id]
         doc_hash = bytes.fromhex(meta["doc_hash"])
         with open(os.path.join(self.docs_dir, f"{doc_id}.ct"), "rb") as f:
             ct_blob = f.read()
 
-        ss = ML_KEM_768.decaps(unb64(user["dk"]), unb64(meta["wrapped"][rid]["kem_ct"]))
-        wrap = bytes.fromhex(meta["wrapped"][rid]["dek_wrap"])
-        dek = bytes(a ^ b for a, b in zip(hkdf(ss, doc_hash + b"dek-wrap", 32), wrap))
-        plain = aes_gcm_decrypt(dek, ct_blob)
+        # --- officer side (private keys never leave OfficerClient) ---
+        pkg = client_mod.OfficerClient(rid, self.root).decrypt_and_attest(
+            ct_blob, wrapped, doc_hash, self.ledger.salt, dpi, alpha, mode)
+        session_id = bytes.fromhex(pkg["session_id"])
+        commit = bytes.fromhex(pkg["pn_commit"])
+        payload, att_sig = unb64(pkg["payload"]), unb64(pkg["sig"])
+        marked, stats = pkg["marked_pdf"], pkg["watermark"]
 
-        session_id = secrets.token_bytes(16)
-        pn = derive_pn(ss, doc_hash, session_id)
-        commit = pn_commitment(pn, self.ledger.salt)
-        marked, stats = mark_pdf(plain, pn, None, dpi, alpha)
-
-        payload = pack_payload_v1(doc_hash, session_id, commit, int(time.time()))
-        att_sig = ML_DSA_65.sign(unb64(user["sk"]), payload)
-        event = {"doc_id": doc_id, "rid": rid, "session_id": session_id.hex(),
-                 "pn_commit": commit.hex(), "payload": b64(payload), "sig": b64(att_sig),
-                 "client_ts": int(time.time())}
+        # --- server side: verify first, append second ---
+        try:
+            reg_pk = self.authority.registry[rid]["pk"]
+        except KeyError:
+            raise KeyError(f"unknown recipient {rid}")
+        if not ML_DSA_65.verify(reg_pk, payload, att_sig):
+            raise ValueError("attestation signature invalid against registered key — refused")
+        event = {"doc_id": doc_id, "rid": rid, "session_id": pkg["session_id"],
+                 "pn_commit": pkg["pn_commit"], "payload": pkg["payload"],
+                 "sig": pkg["sig"], "client_ts": pkg["client_ts"]}
         res = self.ledger.append("attest", event)
         if not res["ack"]:
             raise RuntimeError("ledger did not ACK attestation — RENDER REFUSED")
