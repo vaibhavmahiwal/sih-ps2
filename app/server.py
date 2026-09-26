@@ -435,6 +435,72 @@ def api_escrow_list(token: str):
     return {"requests": list(CORE.escrow_board.view().values())}
 
 
+# ------------------------------------------------------------------ officer app (RBAC: OFFICER)
+class OfficerLoginReq(BaseModel):
+    navy_id: str
+    password: str
+
+
+@app.post("/api/officer/login")
+def api_officer_login(req: OfficerLoginReq):
+    try:
+        return CORE.officer_login(req.navy_id, req.password)
+    except PermissionError as e:
+        raise HTTPException(401, str(e))
+
+
+@app.post("/api/officer/send")
+def api_officer_send(token: str = Form(...), name: str = Form("classified.pdf"),
+                     recipients: str = Form(""),
+                     file: UploadFile = File(...)):
+    """Officer SEND (§14): sender identity comes from the TOKEN, never from
+    client fields (§74). One ciphertext, KEM-wrap per recipient."""
+    ident = guard(token, "send")
+    data = file.file.read()
+    if data[:5] != b"%PDF-":
+        raise HTTPException(400, "only PDF documents are accepted")
+    try:
+        return CORE.send_document(ident["user"], name or file.filename, data,
+                                  [r for r in recipients.split(",") if r.strip()])
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+
+
+@app.get("/api/officer/received")
+def api_officer_received(token: str):
+    """Inbox for the LOGGED-IN officer (§17, §51): sender + status only,
+    never other recipients' identities (§52)."""
+    ident = guard(token, "receive")
+    return CORE.inbox(ident["user"])
+
+
+@app.post("/api/officer/decrypt")
+def api_officer_decrypt(req: dict):
+    """Decrypt own copy: rid resolved from the token (§74-75)."""
+    ident = guard(req.get("token", ""), "decrypt")
+    try:
+        d = CORE.decrypt(req["doc_id"], ident["user"])
+        if d.get("denied"):
+            raise HTTPException(403, f"{d['code']}: {d['why']}")
+        return d
+    except KeyError as e:
+        raise HTTPException(404, f"not distributed / unknown: {e}")
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(409, f"decrypt failed ({e})")
+
+
+@app.get("/api/officer/profile")
+def api_officer_profile(token: str):
+    """Own profile only: name/rank/status/expiry/public-key fingerprint (§50)."""
+    ident = guard(token, "mine")
+    try:
+        return CORE.officers.view(ident["user"])
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
 # ------------------------------------------------------------------ officers (RBAC: authority only)
 @app.post("/api/officers")
 def api_officer_create(req: OfficerCreateReq):

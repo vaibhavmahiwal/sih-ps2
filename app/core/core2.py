@@ -23,7 +23,12 @@ from .attacklab import AttackLab, perf_benchmarks
 from .cases import EVIDENCE_DIR, CaseManager
 from .crypto import Authority, derive_pn, hkdf, pack_payload_v1, pn_commitment
 from .escrow import EscrowBoard
-from .keys import KeyRegistry, has_sealed_keys, seal_blob, open_blob, wrap_user_private_key
+from .keys import (KeyRegistry, has_sealed_keys, seal_blob, open_blob,
+                   unwrap_user_private_key, wrap_user_private_key)
+
+
+def mint_officer_token(navy_id: str) -> dict:
+    return rbac.mint(navy_id, "OFFICER")
 from .ledger import LedgerNetwork
 from .service import ROOT, TraceSealSystem, _load_ref
 from .watermark import PageGeometry, Tracer, bits_to_signs, mark_pdf, render_page_gray
@@ -70,6 +75,29 @@ class TraceSealCore:
         return {u: {"role": v["role"]} for u, v in raw.items()}
 
     # ================================================================ officer identity (§7-8, §11-13)
+    def officer_login(self, navy_id: str, password: str) -> dict:
+        """Officer login = Navy ID + protected credential (§47). The password
+        unlocks the officer's SEALED private keys (keystore) — proving
+        possession without the server ever storing the credential. Returns an
+        OFFICER-role token bound to the navy_id; all officer routes resolve
+        identity from the token, never from client-sent ids (§74-75)."""
+        nid = (navy_id or "").strip().upper()
+        gate = self.officers.may_act(nid)
+        if not gate["ok"]:
+            audit.record("LOGIN_FAILURE", nid, why=gate["code"])
+            raise PermissionError(f"login refused: {gate['why']}")
+        if not has_sealed_keys(nid):
+            audit.record("LOGIN_FAILURE", nid, why="not enrolled")
+            raise PermissionError("officer has no sealed keys — not enrolled")
+        try:
+            unwrap_user_private_key(nid, password)
+        except Exception:
+            audit.record("LOGIN_FAILURE", nid, why="bad credential")
+            raise PermissionError("bad credentials")
+        audit.record("LOGIN_SUCCESS", nid, role="OFFICER")
+        audit.record("KEYSTORE_UNLOCKED", nid, action="officer login")
+        return mint_officer_token(nid)
+
     def create_officer(self, navy_id: str, name: str, rank: str,
                        authority_id: str = "FORENSIC_AUTHORITY") -> dict:
         """Authority-only: register the Navy identity (no keys yet)."""
@@ -181,8 +209,9 @@ class TraceSealCore:
         return self.keyreg.archive(rid)
 
     # ================================================================ items 13/14: policy
-    def publish(self, name: str, pdf_bytes: bytes, policy: dict = None) -> dict:
-        res = self.sys.upload_document(name, pdf_bytes)
+    def publish(self, name: str, pdf_bytes: bytes, policy: dict = None,
+                sender: str = None) -> dict:
+        res = self.sys.upload_document(name, pdf_bytes, sender=sender)
         doc_id = res["doc_id"]
         recipients = []
         p = self.policies.set(doc_id, policy or
@@ -192,6 +221,48 @@ class TraceSealCore:
                                               "valid_until": p["valid_until"],
                                               "max_sessions": p["max_sessions"]})
         return {**res, "policy": p}
+
+    def send_document(self, sender: str, name: str, pdf_bytes: bytes,
+                      recipients: list, policy: dict = None) -> dict:
+        """Officer SEND (§14-15): one ciphertext, KEM-wrap per recipient,
+        distribution record + ledger rows. Sender must be an ACTIVE officer."""
+        gate = self.officers.may_act(sender)
+        if not gate["ok"]:
+            self.sys.ledger.append("decrypt_denied", {
+                "rid": sender, "action": "send", "code": gate["code"],
+                "why": gate["why"][:100]})
+            raise PermissionError(f"send refused: {gate['why']}")
+        res = self.publish(name, pdf_bytes, policy, sender=sender)
+        doc_id = res["doc_id"]
+        sent_to = []
+        for rid in recipients:
+            r = (rid or "").strip().upper()
+            if not r or r == sender:
+                continue
+            self.distribute(doc_id, r)
+            sent_to.append(r)
+        return {**res, "sender": sender, "sent_to": sent_to}
+
+    def inbox(self, rid: str) -> dict:
+        """SENT vs RECEIVED views (§17, §51). Received entries carry sender +
+        status only — never the full recipient list (§52 privacy)."""
+        sent, received = [], []
+        for doc_id, meta in self.sys.documents.items():
+            if meta.get("sender") == rid:
+                sent.append({"doc_id": doc_id, "name": meta["name"],
+                             "recipients": len(meta.get("wrapped", {})),
+                             "status": "Distributed"})
+            if rid in meta.get("wrapped", {}):
+                dist = meta.get("distributions", {}).get(rid, {})
+                sessions = len(self.sys.sessions.get((doc_id, rid), []))
+                received.append({
+                    "doc_id": doc_id, "name": meta["name"],
+                    "from": meta.get("sender") or "authority",
+                    "received_at": dist.get("at"),
+                    "status": "READY TO DECRYPT" if sessions == 0
+                              else f"{sessions} session(s)",
+                    "sessions": sessions})
+        return {"officer": rid, "sent": sent, "received": received}
 
     def set_policy(self, doc_id: str, policy: dict) -> dict:
         p = self.policies.set(doc_id, policy)

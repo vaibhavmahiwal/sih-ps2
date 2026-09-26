@@ -125,15 +125,24 @@ def login(username: str, password: str) -> dict:
     if not hmac.compare_digest(_hash_password(password, salt), bytes.fromhex(u["pw"])):
         audit.record("LOGIN_FAILURE", username, why="bad password")
         raise PermissionError("bad credentials")
-    exp = time.time() + ROLE_TOKEN_TTL
-    body = json.dumps({"u": username, "r": u["role"], "e": exp,
+    audit.record("LOGIN_SUCCESS", username, role=u["role"])
+    return mint(username, u["role"])
+
+
+def mint(username: str, role: str, ttl: int = None) -> dict:
+    """Issue a token WITHOUT a password check — only after the caller already
+    verified identity by other means (e.g. officer keystore unlock). Audited."""
+    if role not in ROLES:
+        raise ValueError(f"unknown role {role}")
+    exp = time.time() + (ttl or ROLE_TOKEN_TTL)
+    body = json.dumps({"u": username, "r": role, "e": exp,
                        "n": secrets.token_hex(8)}, sort_keys=True).encode()
     sig = hmac.new(_token_secret(), body, hashlib.sha256).digest()
     tok = base64.urlsafe_b64encode(body).decode().rstrip("=") + "." + \
         base64.urlsafe_b64encode(sig).decode().rstrip("=")
-    audit.record("LOGIN_SUCCESS", username, role=u["role"])
-    audit.record("TOKEN_ISSUED", username, role=u["role"], ttl=ROLE_TOKEN_TTL)
-    return {"token": tok, "user": username, "role": u["role"], "expires": exp}
+    audit.record("TOKEN_ISSUED", username, role=role, ttl=ttl or ROLE_TOKEN_TTL,
+                 via="mint")
+    return {"token": tok, "user": username, "role": role, "expires": exp}
 
 
 def identity(token: str) -> dict:
