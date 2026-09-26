@@ -264,6 +264,7 @@ def api_status():
     st["copies"] = _recent(USERS_DIR)
     st["leaks"] = _recent(LEAKS_DIR)
     st["demo_mode"] = DEMO_MODE
+    st["copy_ttl_seconds"] = SYSTEM.copy_ttl()
     st["audit"] = audit_verify()
     return st
 
@@ -687,6 +688,14 @@ def api_tamper(req: TamperReq):
 def api_heal(req: HealReq):
     guard(req.token, "heal")
     return SYSTEM.ledger.heal(max(0, min(2, req.node)))
+
+
+@app.post("/api/copies/purge")
+def api_copies_purge(req: dict):
+    """Retire released recipient copies older than the TTL (§42). Key files
+    (*.json) are never touched; re-decrypt re-issues a fresh session."""
+    guard(req.get("token", ""), "copies")
+    return SYSTEM.purge_issued_copies()
 
 
 @app.post("/api/node/kill")

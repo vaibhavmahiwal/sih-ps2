@@ -50,7 +50,6 @@ class TraceSealCore:
         self.cases = CaseManager(self.sys.ledger, self.sys.ledger.salt)
         self.escrow_board = EscrowBoard(self.sys.authority, self.sys.ledger)
         self.lab = AttackLab(self.sys)
-        self.seen_event_ids = set()          # replay protection (item 21)
         self.session_log = {}                # session lifecycle records (item 22)
         self._adopt_existing_recipients()
 
@@ -628,15 +627,18 @@ class TraceSealCore:
 
     # ================================================================ item 21: replay
     def check_replay(self, event_payload_b64: str, sig_b64: str) -> dict:
-        """Duplicate-attestation detection: event_id = hash(payload||sig)."""
-        event_id = hashlib.sha256(
+        """Duplicate-attestation detection, backed by the service's FILE-BACKED
+        seen set (survives restarts) — same state the decrypt intake enforces,
+        so the API check and the gate can never disagree (§21)."""
+        import hashlib as _hl
+        event_id = _hl.sha256(
             (event_payload_b64 + sig_b64).encode()).hexdigest()
-        if event_id in self.seen_event_ids:
+        if event_id in self.sys._replay_seen_ids():
             self.sys.ledger.append("replay_detected", {"event_id": event_id[:16] + "…"})
             audit.record("ADMIN_ACTION", "system", action="REPLAY_DETECTED",
                          event_id=event_id[:16])
             return {"ok": False, "why": "REPLAY DETECTED — event already accepted"}
-        self.seen_event_ids.add(event_id)
+        self.sys._replay_mark(event_id)
         return {"ok": True, "why": "first sighting — accepted"}
 
     # ================================================================ item 24: batch

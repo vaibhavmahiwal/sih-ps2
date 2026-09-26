@@ -111,3 +111,49 @@ def test_immutable_history_no_update_path(core_tmp):
     assert len(core_tmp.sys.ledger.nodes[0].rows) == n0 + 1
     assert not hasattr(core_tmp.sys.ledger, "update_row")
     assert not hasattr(core_tmp.sys.ledger, "delete_row")
+
+
+def test_copy_ttl_purge(core_tmp, demo_pdf, monkeypatch, tmp_path):
+    """§42 footnote fix: released copies older than TTL are purged (key
+    *.json files never touched); re-decrypt re-issues."""
+    import json
+    import os
+    import time
+    import app.core.service as svc_mod
+    monkeypatch.setattr(svc_mod, "COPY_TTL_SECONDS", 5)
+    # reload TTL read happens per call via self.copy_ttl(); patch method too
+    core_tmp.sys.copy_ttl = lambda: 5
+    core_tmp.enroll("B")
+    doc = core_tmp.sys.upload_document("p.pdf", demo_pdf)["doc_id"]
+    core_tmp.sys.distribute(doc, "B")
+    r = core_tmp.decrypt(doc, "B")
+    pdf = os.path.join(core_tmp.sys.users_dir, r["saved_as"])
+    assert os.path.exists(pdf)
+    old = time.time() - 60
+    os.utime(pdf, (old, old))
+    out = core_tmp.sys.purge_issued_copies()
+    assert out["purged"] == 1 and not os.path.exists(pdf)
+    assert os.path.exists(os.path.join(core_tmp.sys.users_dir, "B.json"))
+    types = [x["type"] for x in core_tmp.sys.ledger.nodes[0].rows]
+    assert "COPY_PURGED" in types
+    r2 = core_tmp.decrypt(doc, "B")  # re-issue works
+    assert os.path.exists(os.path.join(core_tmp.sys.users_dir, r2["saved_as"]))
+
+
+def test_replay_gate_file_backed(core_tmp, demo_pdf, tmp_path):
+    """§21 footnote fix: duplicate attestation refused, survives restart."""
+    import json
+    core_tmp.enroll("B")
+    doc = core_tmp.sys.upload_document("p.pdf", demo_pdf)["doc_id"]
+    core_tmp.sys.distribute(doc, "B")
+    core_tmp.decrypt(doc, "B")
+    att = next(json.loads(r["payload"]) for r in core_tmp.sys.ledger.nodes[0].rows
+               if r["type"] == "attest")
+    with __import__("pytest").raises(ValueError, match="REPLAY"):
+        core_tmp.sys._require_fresh_attestation(att["payload"], att["sig"])
+    # agreement with the API check + persistence across reboot
+    assert core_tmp.check_replay(att["payload"], att["sig"])["ok"] is False
+    from app.core.service import TraceSealSystem
+    sys2 = TraceSealSystem(root=core_tmp.sys.root)
+    with __import__("pytest").raises(ValueError, match="REPLAY"):
+        sys2._require_fresh_attestation(att["payload"], att["sig"])
