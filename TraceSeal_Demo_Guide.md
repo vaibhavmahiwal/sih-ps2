@@ -1,8 +1,8 @@
-# TraceSeal — Complete Demo Walkthrough
+# TraceSeal — Complete Demo Walkthrough (role apps)
 
 ## Step-by-step: what to do, how to do it, when to do it
 
-SIH 2026 · SIH26237 · Post-quantum leak attribution · 6-tab command center
+SIH 2026 · SIH26237 · Officer app + Forensic Authority app · air-gapped demo
 
 ---
 
@@ -18,147 +18,122 @@ cd ~/sih26237-2.0
 ./.venv/bin/python -m uvicorn app.server:app --port 8000
 ```
 
-Then open `http://127.0.0.1:8000` — the dark command center with 6 tabs
-across the top and a console dock at the bottom.
+Then open `http://127.0.0.1:8000` — a landing page with four doors:
+Officer, Forensic Authority, Documentation, Forensic Lab.
 
 **When:** Once per machine boot. Leave the server running for the whole demo.
 
 ---
 
-## 1. Log in first (30 seconds, every fresh page load)
+## 1. Authority first — create the officers (2 minutes)
 
-**What:** Every action runs as somebody (role-based access). Nothing works
-anonymous — buttons refuse with "not logged in".
+**What:** Only the Forensic Authority can create officer accounts (§8).
 
-**How:** Top login bar → username `admin`, password `admin_pass` → Login.
-The label becomes `admin (ADMIN)`. Quick-pick buttons exist for
-`investigator`, `authority`, `auditor` (password = name + `_pass`,
-e.g. `investigator_pass`).
+**How:** Open `/authority` → sign in `authority_head` / `authority_head_pass`
+(or `admin` / `admin_pass`, the temporary development credential).
+Officers tab → Navy ID `N-A`, name, rank → Create (365d). Repeat for
+`N-B`, `N-C`. The list shows ACTIVE + expiry date.
 
-**When:** First thing on every fresh page load. Admin is the system owner
-(all permissions) — use it for the full run. Other roles are
-least-privilege: try TRACE as `recipient_b` and watch it refuse (403).
+Then give each officer cryptographic identity: enroll each Navy ID
+(Lab console or `/api/enroll`) WITH a password you hand over in person —
+that password seals their private keys. Tell each officer their Navy ID +
+password verbally. No passwords on screen after this step.
 
----
-
-## 2. Tab 1 — Publish + Enroll (2 minutes)
-
-**What:** Register the document and the recipients with real post-quantum keys.
-
-**How:**
-1. Click `Load demo brief` → the ledger feed gains a `publish` row and the
-   document appears (e.g. `DOC-xxxx`). (Or `Upload classified PDF…` for
-   your own file.)
-2. Type `A` → `Enroll`. Type `B` → `Enroll`. Type `C` → `Enroll`.
-   Three `enroll` rows appear. Each recipient gets ML-DSA-65 (signing) +
-   ML-KEM-768 (encapsulation) keypairs — real FIPS 203/204, no simulation.
-
-**When:** Always step one. Click `Load demo brief` exactly ONCE — a second
-click creates a second document, which causes the two-document confusion
-(wrong-doc decrypt, duplicate Distribute buttons).
+**When:** First run ever (or after storage wipe). Skip on repeat demos —
+officers persist.
 
 ---
 
-## 3. Tab 2 — Distribute + Policy (1 minute)
+## 2. Officer A — send a classified document (1 minute)
 
-**What:** Wrap the document key per recipient. Distributing also authorizes
-the recipient in the document policy.
+**What:** A sends one encrypted file to B and C. One ciphertext for all.
 
-**How:** Click `DOC-xxxx → A`, `→ B`, `→ C` — one `distribute` row each.
-Optional but recommended: set the policy (classification `SECRET`,
-recipients `A,B,C`, 30 days, cap `0` = unlimited) → `Set policy`, then
-`View policy` to confirm.
+**How:** Open `/officer` → sign in Navy ID `N-A` + password → profile shows
+name, rank, ACTIVE, expiry. SEND card → Choose PDF → recipients `N-B,N-C`
+→ Encrypt & send. Sent list shows the document + recipient count.
 
-**When:** Right after Tab 1, same document throughout. Rule: pick ONE
-document and use only its buttons — mixing docs across steps breaks the story.
+**When:** After officers exist. The sender never sees keys, hashes, or
+policy screens — just send and receive.
 
 ---
 
-## 4. Tab 3 — Decrypt + Dashboard (1 minute)
+## 3. Officer B — receive + decrypt (1 minute)
 
-**What:** B decrypts twice, producing two visually identical but
-forensically distinct copies.
+**What:** B gets a notification-style inbox entry and decrypts twice.
 
-**How:** Dropdowns = your DOC + `B` → `Decrypt + Watermark`. Wait 3–8
-seconds (real crypto is running — do NOT click twice). A green block
-appears: `GATE RELEASED after ledger ACK … 44.x dB … cells … α=…`.
-Repeat once for the second session. Check the dashboard card
-(select `B` → Show): document `AVAILABLE`, sessions used ticking.
+**How:** Sign in as `N-B` → RECEIVED shows the document, From `N-A`,
+`READY TO DECRYPT` → DECRYPT → wait 3–8 seconds (real PQC: session
+fingerprint, signature, ledger quorum) → released. Repeat once for the
+second session. Each copy is visually identical, forensically distinct.
 
-**When:** Only documents showing `access: B` in the dropdown are
-decryptable. No pixels leave the client until the ledger ACKs the signed
-attestation (render gate).
+**When:** After Tab-2-style send. If decrypt refuses, read the message:
+EXPIRED (account lapsed → authority renews), REVOKED, or NOT_ALLOWED.
 
 ---
 
-## 5. Tab 4 — Leak (30 seconds)
+## 4. Make the leak (30 seconds)
 
-**What:** Damage a copy the way real leaks are damaged.
+**What:** Damage B's copy the way real leaks are damaged.
 
-**How:** Copy dropdown = first B copy → attack `JPEG-30` → `Create leaked
-artifact` → it appears in the table. Repeat with `Screenshot proxy`.
-The screenshot is *supposed* to fail attribution later — that honest
-negative is a feature, not a bug.
+**How (Lab console `/lab`, logged in as admin):** copy dropdown = first B
+copy → attack `JPEG-30` → Create leaked artifact. Repeat `Screenshot
+proxy` — this one is *supposed* to fail attribution later (honesty beat).
 
-**When:** After at least one decrypted copy exists (Tab 3).
+**When:** After at least one decrypted copy exists.
 
 ---
 
-## 6. Tab 5 — Trace + Case (2 minutes — film this)
+## 5. Authority — investigate (3 minutes, film this)
 
-**What:** The verdict, then the full forensic case.
+**What:** The full forensic case: evidence → approval → gated trace → report.
 
-**Quick trace — how:** Leak dropdown = JPEG-30 file → `RUN TRACE` →
-green `ATTRIBUTED`, `recipient B`, `z ~9σ ≥ T=6σ`, runner-up and null-max,
-full proof chain, ranking bars. Then the screenshot file → `RUN TRACE` →
-amber `UNATTRIBUTED` (never accuse on a weak match).
-
-**Full case — how:**
-1. `Create case` (reason e.g. `suspected forward`) → `Refresh` → select it.
-2. `File selected leak as evidence` (hash + chain of custody recorded).
+**How** (Investigations tab):
+1. `New investigation` (reason e.g. `suspected forward`) → Refresh → select it.
+2. Leak dropdown = JPEG-30 file → `File leak as evidence` (hash +
+   chain of custody recorded).
 3. Enter escrow reason → `Request escrow` → copy the `ESC-xxx` id.
-4. Approve twice: user `authority`, then `authority2` (two DISTINCT
-   authority slots — the 2-of-3 rule). `Run gated trace` BEFORE the
+4. Approve twice: user `authority`, then `authority2` — two DISTINCT
+   authority slots (the 2-of-3 rule). Try `Run gated trace` BEFORE the
    approvals to show it refusing with 403 — that refusal IS the demo.
-5. `Run gated trace` again → verdict. `Report JSON` / `Report PDF` for the
-   forensic report. `Visualize selected leak` shows reference / leak /
-   correlation-heat images.
+5. `Run gated trace` → green ATTRIBUTED: recipient, session, z-score,
+   proof chain (signature / chain / Merkle / quorum / escrow).
+6. Screenshot leak → trace → amber UNATTRIBUTED (never false-accuse).
+7. `Report JSON` / `Report PDF` — the forensic report with identity,
+   authoritative timestamp, custody timeline, conclusion.
 
-**When:** Quick trace any time after Tab 4; full case when telling the
-investigation story.
+**When:** After Tab-4 leaks. This is the money shot — slow down here.
 
 ---
 
-## 7. Tab 6 — Ledger + Attack lab (2 minutes — the finale)
+## 6. Authority — ledger health + attack lab (2 minutes, the finale)
 
-**What:** Tamper-evidence and robustness, demonstrated live.
+**What:** Tamper-evidence and live process failure, demonstrated.
 
-**How:**
-1. `Delete row` → feed shows the chain breaking at the exact row →
-   `Quorum heal node0` → `ALL NODES OK`. Repeat edit / reorder / truncate.
+**How** (Ledger health tab):
+1. `Delete row` → chain breaks at the exact row → `Quorum heal` →
+   all nodes OK. Repeat edit / reorder / truncate.
 2. `Forged checkpoint` → `1/2 signatures → REJECTED`.
-3. `node2 → Take OFFLINE` → `2/3 QUORUM AVAILABLE`; `Rejoin`.
-   (Two nodes down = `WRITE BLOCKED`.)
-4. Process kill (the DLT proof): `KILL node process` → appends keep working
-   on 2/3 quorum → `Restart + heal` → node reloads its disk store and the
-   majority rebuilds it. The 3 ledger nodes are separate OS processes
-   (loopback RPC, still air-gapped) — `kill -9` one live on stage.
-5. `Run recovery drill`, `Export checkpoint file`.
-6. `Run matrix` only with ~5 spare minutes (20 attacks + CSV/JSON).
-7. `Measure` for live perf numbers, `Show tail` for the audit log.
+3. `KILL node process` → appends keep working on 2/3 quorum →
+   `Restart + heal` → node reloads and rejoins. The 3 ledger nodes are
+   separate OS processes — kill one live on stage.
+4. `node → OFFLINE` → `2/3 QUORUM AVAILABLE`; `Rejoin`. Two down =
+   `WRITE BLOCKED`.
+5. `Recovery drill`, `Export checkpoint file` as time allows.
 
 **When:** Last. End with all nodes green.
 
 ---
 
-## Timing for a 10-minute demo
+## Timing for a 12-minute demo
 
-Engine 1 min · login 0.5 min · Tabs 1–4: 4.5 min · Tab 5 case: 2.5 min ·
-Tab 6 lab: 1.5 min. Total ≈ 10 minutes.
+Engine 1 · officers 2 · send 1 · decrypt 1 · leak 0.5 · investigation 3.5 ·
+ledger lab 2.5. Total ≈ 12 minutes.
 
 ## One-line truths for judges
 
 No ACK, no pixels (render gate) · T = 6σ + 2σ margin, never false-accuse ·
-2-of-3 on checkpoints, escrow and heal · screenshots/crops-heavy honest
-UNATTRIBUTED · every number re-runs: `demo/run_demo.py` (28 checks),
-`demo/api_smoke.py`, `tests/` (43 tests).
+private keys live with officers, server verifies public keys only · 2-of-3
+on checkpoints, escrow and heal · screenshots honestly UNATTRIBUTED ·
+every number re-runs: `pytest tests/` (70+), `demo/run_demo.py` (28),
+`demo/api_smoke.py`, `demo/verify.py`. Conclusion language: verified
+*association*, never physical proof against a human.
