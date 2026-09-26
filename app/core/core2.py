@@ -18,7 +18,7 @@ import fitz
 import numpy as np
 import PIL.Image as PILImage
 
-from . import audit, policy as policy_mod, rbac
+from . import audit, officers as officers_mod, policy as policy_mod, rbac
 from .attacklab import AttackLab, perf_benchmarks
 from .cases import EVIDENCE_DIR, CaseManager
 from .crypto import Authority, derive_pn, hkdf, pack_payload_v1, pn_commitment
@@ -40,6 +40,7 @@ class TraceSealCore:
         self.sys = TraceSealSystem(root=None, ledger_mode=ledger_mode,
                                    node_ports=node_ports)
         self.keyreg = KeyRegistry()
+        self.officers = officers_mod.OfficerStore(self.sys.ledger)
         self.policies = policy_mod.PolicyStore()
         self.cases = CaseManager(self.sys.ledger, self.sys.ledger.salt)
         self.escrow_board = EscrowBoard(self.sys.authority, self.sys.ledger)
@@ -67,6 +68,41 @@ class TraceSealCore:
         with open(rbac.USER_FILE) as f:
             raw = json.load(f)
         return {u: {"role": v["role"]} for u, v in raw.items()}
+
+    # ================================================================ officer identity (§7-8, §11-13)
+    def create_officer(self, navy_id: str, name: str, rank: str,
+                       authority_id: str = "FORENSIC_AUTHORITY") -> dict:
+        """Authority-only: register the Navy identity (no keys yet)."""
+        return self.officers.create(navy_id, name, rank, authority_id)
+
+    def renew_officer(self, navy_id: str, authority_id: str = "FORENSIC_AUTHORITY") -> dict:
+        return self.officers.renew(navy_id, authority_id)
+
+    def revoke_officer(self, navy_id: str, authority_id: str, reason: str) -> dict:
+        """Revoke the officer AND their active keys (defense in depth);
+        history stays verifiable either way."""
+        rec = self.officers.revoke(navy_id, authority_id, reason)
+        try:
+            if self.keyreg.is_active_recipient(navy_id):
+                self.keyreg.revoke(navy_id, f"officer revoked: {reason}")
+        except (KeyError, ValueError):
+            pass
+        if navy_id in self.sys.authority.registry:
+            self.sys.authority.registry[navy_id]["status"] = "REVOKED"
+            self.sys._save_state()
+        return rec
+
+    def list_officers(self) -> list:
+        return self.officers.list()
+
+    def _officer_gate(self, rid: str):
+        """Enforce account status when an officer record exists (new flows).
+        Legacy crypto-only rids without records stay permissive (run_demo)."""
+        try:
+            self.officers.view(rid)
+        except KeyError:
+            return None  # no record → legacy path, other gates still apply
+        return self.officers.may_act(rid)
 
     # ================================================================ items 6/7: keys
     def enroll(self, rid: str, password: str = None) -> dict:
@@ -96,6 +132,15 @@ class TraceSealCore:
             self.keyreg.enroll(rid, pk, ek)
         except ValueError:
             self.keyreg.rotate(rid, pk, ek, reason="re-enroll")
+        # bind the public keys to the officer record (adopt a minimal record
+        # for crypto-enrolled rids so gates + dashboards work uniformly)
+        try:
+            self.officers.view(rid)
+        except KeyError:
+            self.officers.create(rid, rid, "—",
+                                 authority_id="crypto-enroll")
+        self.officers.bind_keys(rid, pk, ek,
+                                (self.keyreg.active(rid) or {}).get("key_id", f"{rid}-K1"))
         out = {**res, "keystore": "private keys sealed (scrypt + AES-256-GCM)",
                "key_id": (self.keyreg.active(rid) or {}).get("key_id")}
         if one_time:
@@ -161,6 +206,9 @@ class TraceSealCore:
         unknown at publish time). Without this step every later decrypt would
         be denied NOT_ALLOWED — distributing is what authorizes the recipient.
         """
+        denied = self._deny_if_inactive(rid, "distribute")
+        if denied:
+            raise PermissionError(denied["why"])
         r = self.sys.distribute(doc_id, rid)
         p = self.policies.get(doc_id)
         if p is None:
@@ -175,11 +223,27 @@ class TraceSealCore:
                        "classification": p["classification"]}
         return r
 
+    def _deny_if_inactive(self, rid: str, action: str):
+        """Account-status gate (§11): expired/revoked officers cannot act.
+        Returns None when clear, else the denial dict."""
+        gate = self._officer_gate(rid)
+        if gate is not None and not gate["ok"]:
+            self.sys.ledger.append("decrypt_denied", {
+                "rid": rid, "action": action, "code": gate["code"],
+                "why": gate["why"][:100]})
+            audit.record("DECRYPT_DENIED_POLICY", rid, code=gate["code"])
+            return {"denied": True, "code": gate["code"], "why": gate["why"]}
+        return None
+
     def decrypt(self, doc_id: str, rid: str, dpi: int = 150) -> dict:
-        """Policy-gated decrypt: expiry / recipient list / max sessions / revocation."""
+        """Policy-gated decrypt: officer status, expiry / recipient list /
+        max sessions, key registry."""
         meta = self.sys.documents.get(doc_id)
         if not meta:
             raise KeyError(f"unknown document {doc_id}")
+        denied = self._deny_if_inactive(rid, "decrypt")
+        if denied:
+            return denied
         if not self.keyreg.is_active_recipient(rid):
             self.sys.ledger.append("decrypt_denied", {
                 "doc_id": doc_id, "rid": rid, "code": "REVOKED",

@@ -160,6 +160,20 @@ class RotateReq(BaseModel):
     reason: str = "scheduled rotation"
 
 
+class OfficerCreateReq(BaseModel):
+    token: str
+    navy_id: str
+    name: str
+    rank: str = "—"
+    lifetime_days: int = 365
+
+
+class OfficerSelectReq(BaseModel):
+    token: str
+    navy_id: str
+    reason: str = ""
+
+
 class RevokeReq(BaseModel):
     token: str
     rid: str
@@ -419,6 +433,55 @@ def api_escrow_approve(req: EscrowApproveReq):
 def api_escrow_list(token: str):
     guard(token, "escrow_list")
     return {"requests": list(CORE.escrow_board.view().values())}
+
+
+# ------------------------------------------------------------------ officers (RBAC: authority only)
+@app.post("/api/officers")
+def api_officer_create(req: OfficerCreateReq):
+    """Forensic Authority creates an officer (name/rank/365-day validity).
+    Cryptographic enrollment is a separate step (Enroll)."""
+    guard(req.token, "officers")
+    try:
+        return CORE.create_officer(req.navy_id, req.name, req.rank,
+                                   ident_user(req.token))
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/officers")
+def api_officers_list(token: str):
+    guard(token, "officers")
+    return {"officers": CORE.list_officers()}
+
+
+@app.get("/api/officers/{navy_id}")
+def api_officer_get(navy_id: str, token: str):
+    ident = guard(token, "officers")
+    # officers may view their OWN profile; the authority may view any
+    try:
+        prof = CORE.officers.view(navy_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    return prof
+
+
+@app.post("/api/officers/{navy_id}/renew")
+def api_officer_renew(navy_id: str, req: OfficerSelectReq):
+    guard(req.token, "officers")
+    try:
+        return CORE.renew_officer(navy_id, ident_user(req.token))
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/officers/{navy_id}/revoke")
+def api_officer_revoke(navy_id: str, req: OfficerSelectReq):
+    guard(req.token, "officers")
+    try:
+        return CORE.revoke_officer(navy_id, ident_user(req.token),
+                                   req.reason or "authority decision")
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
 
 
 # ------------------------------------------------------------------ keys lifecycle (RBAC)

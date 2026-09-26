@@ -1,6 +1,14 @@
 """TraceSeal RBAC + authentication — API-level authorization (not just UI buttons).
 
-Roles: ADMIN, RECIPIENT, INVESTIGATOR, AUTHORITY, AUDITOR
+PROMPT_SIH §6: exactly two PRIMARY application roles — OFFICER and
+FORENSIC_AUTHORITY — plus ADMIN as the system owner (bootstrap/first login,
+all permissions, documented as such, never a daily-use role).
+
+Legacy technical names (RECIPIENT, INVESTIGATOR, AUTHORITY, AUDITOR) remain
+as aliases mapping onto the two primaries, so existing tests, tokens and
+flows keep working: RECIPIENT→OFFICER, INVESTIGATOR/AUTHORITY/AUDITOR→
+FORENSIC_AUTHORITY delegations with subset permissions.
+
 Login → access token → identity → role → permission check → endpoint.
 
 Tokens are HMAC-signed (stateless), short-lived, bound to (user, role).
@@ -20,13 +28,24 @@ from . import audit
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 USER_FILE = os.path.join(ROOT, "storage", "users_auth.json")
 
-ROLES = ("ADMIN", "RECIPIENT", "INVESTIGATOR", "AUTHORITY", "AUDITOR")
+# primary roles first; legacy aliases after the colon rule below
+ROLES = ("OFFICER", "FORENSIC_AUTHORITY", "ADMIN",
+         "RECIPIENT", "INVESTIGATOR", "AUTHORITY", "AUDITOR")
 
 # role → set of permissions (endpoint-level)
 PERMISSIONS = {
-    "ADMIN":        {"enroll", "publish", "distribute", "policy", "keys", "revoke",
-                     "status", "rows", "nodes", "perf", "users"},
-    "RECIPIENT":    {"mine", "decrypt"},
+    "ADMIN":        {"*"},  # system owner: all permissions (documented)
+    "OFFICER":      {"mine", "decrypt", "send", "receive", "distribute_view",
+                      "policy_view", "status"},
+    "FORENSIC_AUTHORITY": {"enroll", "publish", "distribute", "policy",
+                           "keys", "revoke", "status", "rows", "nodes",
+                           "perf", "users", "officers", "case_create",
+                           "case_list", "case_get", "evidence_upload",
+                           "trace", "report", "batch_trace", "verify",
+                           "escrow_approve", "escrow_list", "checkpoint",
+                           "heal", "node_state", "mine", "decrypt"},
+    # legacy aliases → subsets of the primaries (backward compatible)
+    "RECIPIENT":    {"mine", "decrypt", "send", "receive"},
     "INVESTIGATOR": {"case_create", "case_list", "case_get", "evidence_upload",
                      "trace", "report", "batch_trace", "verify"},
     "AUTHORITY":    {"escrow_approve", "escrow_list", "checkpoint", "heal",
@@ -67,8 +86,11 @@ def ensure_default_users() -> None:
     users = {}
     demo = {
         "admin":        "ADMIN",
+        "authority_head": "FORENSIC_AUTHORITY",
         "investigator": "INVESTIGATOR",
         "officer17":    "INVESTIGATOR",
+        "officer_a":    "OFFICER",
+        "officer_b":    "OFFICER",
         "authority":    "AUTHORITY",
         "auditor":      "AUDITOR",
         "recipient_b":  "RECIPIENT",
