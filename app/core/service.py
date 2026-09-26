@@ -658,7 +658,7 @@ class TraceSealSystem:
                             int(rr["appended_at_ref"] * 1000), rr["seq"])
                         ok = self.ledger.verify_receipt(binds, rr.get("sigs", []))
                         receipt_ok = ok >= 2
-                        receipt_why = f"{ok}/2 node sigs valid"
+                        receipt_why = f"{ok} of 3 ledger nodes co-signed (2 required)"
                     except Exception as e:
                         receipt_why = f"receipt verify error: {e!r}"[:120]
             # checkpoint + merkle coverage for the attestation seq

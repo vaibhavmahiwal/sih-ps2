@@ -12,6 +12,7 @@ import os
 import time
 
 from . import audit
+from .storelock import serialized
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 POLICY_FILE = os.path.join(ROOT, "storage", "policies.json")
@@ -33,6 +34,7 @@ def default_policy(recipients) -> dict:
     }
 
 
+@serialized
 class PolicyStore:
     def __init__(self, path: str = None):
         self.path = path or POLICY_FILE

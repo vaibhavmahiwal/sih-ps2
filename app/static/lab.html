@@ -3,200 +3,151 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>TraceSeal — Post-Quantum Leak Attribution</title>
-<!-- self-contained UI (§45): NO external fonts/CDN — system stack only.
-     (A Google Fonts link lived here; removed: air-gapped judges have no Internet.) -->
+<title>TraceSeal Forensic Lab</title>
+<link rel="icon" href="data:,"/>
+<link rel="stylesheet" href="/static/ts/chart.css"/>
 <style>
+  /* Lab = the engineers' console, drawn in the same chart system as the
+     officer and authority apps. Class names are the console's own (its
+     scripts write them); the tokens below map them onto the chart palette. */
   :root{
-    --bg:#0b1220; --bg2:#0f172a; --panel:#131c31; --panel2:#16213a;
-    --line:rgba(255,255,255,.1); --line-solid:#2a3a5c;
-    --ink:#eef2fb; --mut:#b6c4de; --dim:#94a3b8;
-    --cyan:#3fd0ff; --primary:#1e40af; --primary-hover:#1e3a8a;
-    --primary-soft:rgba(30,64,175,.22);
-    --green:#2fe6a0; --red:#ff5d7a; --amber:#ffc24b; --violet:#9d7bff;
-    --font-sans:"Inter","Geist","Roboto",system-ui,-apple-system,"Segoe UI",sans-serif;
-    --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
+    --bg:var(--paper); --bg2:var(--paper-2); --panel:#fff; --panel2:#fff;
+    --line:var(--rule); --line-solid:var(--rule-2);
+    --mut:var(--ink-2); --dim:var(--ink-3);
+    --cyan:#0B5E8C; --violet:#5B3FA0;
+    --primary:var(--magenta); --primary-hover:#860A58;
+    --font-sans:var(--f-ui); --font-mono:var(--f-data);
   }
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
-       color:var(--ink);font:14px/1.55 var(--font-sans);min-height:100vh;-webkit-font-smoothing:antialiased}
-  /* Monospace reserved: console, keys, IDs, crypto values */
-  .dock,.dockbody,.log,#dockLast,.feed,.kv b,#polOut,#healthOut,#perfOut{font-family:var(--font-mono)}
-  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
-         background:linear-gradient(180deg,#0d1428,#0a0f1c);position:sticky;top:0;z-index:10}
-  header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
-         background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
-  header h1{font-size:16px;font-weight:600;letter-spacing:.04em;color:var(--ink)}
-  header h1 b{color:#93c5fd;font-weight:700}
-  header .sub{color:#a8b8d4;font-size:11px;letter-spacing:.03em}
-  .pill{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:11px;color:var(--mut)}
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
-  .dot.red{background:var(--red);box-shadow:0 0 8px var(--red)}
+  body{background:var(--paper)}
+  .dock,.dockbody,.log,#dockLast,.feed,.kv b,#polOut,#healthOut,#perfOut{font-family:var(--f-data)}
+  .topbar{position:sticky;top:0;z-index:20}
+  .netstate{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2);padding:6px 12px;border:1px solid var(--rule);border-radius:var(--r);background:#fff}
+  .netstate .dot{width:9px;height:9px;border-radius:50%;background:var(--green)}
+  .netstate .dot.red{background:var(--red)}
+  .netstate b{font-weight:600;color:var(--ink)}
+  .labintro{max-width:1100px;margin:22px auto 0;padding:0 24px;display:flex;justify-content:space-between;gap:20px;align-items:flex-end;flex-wrap:wrap}
+  .labintro h1{font-size:34px}
+  .labintro p{color:var(--ink-3);margin-top:4px;max-width:70ch}
 
-  /* ============ TAB BAR ============ */
-  .tabs{display:flex;gap:4px;padding:12px 24px 0;max-width:1100px;margin:0 auto;flex-wrap:wrap}
-  .tab{background:var(--panel);border:1px solid var(--line);border-bottom:none;border-radius:11px 11px 0 0;
-       color:var(--mut);font:inherit;font-size:12px;letter-spacing:.06em;padding:11px 18px;cursor:pointer;
-       display:flex;align-items:center;gap:9px;transition:.15s}
-  .tab .tn{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;
-       font-size:10.5px;color:var(--dim)}
-  /* Cleaner stepper: floating text, active pill only */
-  .tabs{gap:6px;border-bottom:1px solid var(--line);padding-bottom:10px}
-  .tab{background:transparent;border:none;border-bottom:none;border-radius:999px;
-       color:var(--dim);font-weight:500}
-  .tab .tn{width:24px;height:24px;border:1px solid var(--line-solid);background:transparent;font-weight:600}
-  .tab:hover{color:var(--ink);background:rgba(148,163,184,.08)}
-  .tab.active{background:var(--primary);color:#fff;box-shadow:0 2px 12px rgba(30,64,175,.45)}
-  .tab.active .tn{background:rgba(255,255,255,.2);border-color:transparent;color:#fff;font-weight:700}
-  .tab.done .tn{background:#123c30;border-color:#1f6f52;color:var(--green)}
-  /* Center-column container (max-w ~1100px) + login card */
-  #loginbar{max-width:1100px;margin:12px auto 4px;padding:16px 20px}
-  #loginbar .login-grid{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
-  #loginbar .login-grid input{max-width:190px;flex:0 1 190px}
-  #loginbar .login-grid button.primary{min-width:130px}
-  #loginbar .quickrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+  /* stepper tabs: a plotted track with numbered buoys */
+  .tabs{display:flex;gap:4px;max-width:1100px;margin:18px auto 0;padding:0 24px 12px;flex-wrap:wrap;border-bottom:1.5px solid var(--ink)}
+  .tab{display:flex;align-items:center;gap:10px;height:40px;padding:0 14px;border:0;border-radius:var(--r);background:transparent;
+    color:var(--ink-2);font:600 15px/1 var(--f-ui);cursor:pointer}
+  .tab:hover{background:var(--paper-2);color:var(--ink)}
+  .tab .tn{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--rule-2);display:grid;place-items:center;font:600 12px/1 var(--f-ui);color:var(--ink-3)}
+  .tab.active{background:var(--ink);color:#fff}
+  .tab.active .tn{border-color:#fff;color:#fff}
+  .tab.done .tn{background:var(--magenta);border-color:var(--magenta);color:#fff}
+
+  #loginbar{max-width:1100px;margin:0 0 16px;padding:18px 20px}
+  #loginbar .login-grid{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  #loginbar .login-grid input{max-width:220px;flex:0 1 220px}
+  #loginbar .quickrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
   #loginbar .me{margin-left:auto;white-space:nowrap}
   @media(max-width:760px){#loginbar .me{margin-left:0}}
-  .panel{display:none;max-width:1100px;margin:0 auto;padding:18px 24px 140px}
-  .dock.min ~ main .panel, body.dockmin .panel{padding-bottom:100px}
-  .panel.active{display:block}
-  .panelhead{font-size:15px;font-weight:600;color:var(--ink);letter-spacing:normal;text-transform:none;margin-bottom:12px}
-  .nextrow{margin-top:14px;display:flex;justify-content:flex-end}
-  .next{background:#1a2542;border:1px solid #2c3e6b;border-radius:8px;color:#cbd5e1;
-        font:inherit;font-size:13px;font-weight:500;padding:9px 16px;cursor:pointer}
-  .next:hover{border-color:var(--primary);color:#fff}
 
-  /* ============ CARDS (enterprise, layered) ============ */
-  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
-        border-radius:12px;padding:20px 22px;margin-bottom:16px;box-shadow:0 4px 24px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.04) inset}
-  .card h2{font-size:14px;font-weight:600;letter-spacing:normal;color:var(--ink);text-transform:none;
-           margin-bottom:12px;display:flex;align-items:center;gap:8px}
-  .card h2 .n{background:rgba(37,99,235,.18);color:#93c5fd;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700}
-  button{background:#1a2542;color:var(--ink);border:1px solid #2c3e6b;border-radius:8px;
-         padding:8px 14px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:.15s}
-  button:hover{border-color:var(--primary-hover);color:#fff;transform:none}
-  button.primary{background:var(--primary);border-color:var(--primary);color:#e8edf7;font-weight:600}
-  button.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover);color:#fff}
-  button.pillbtn{background:rgba(148,163,184,.12);border:1px solid transparent;color:#cbd5e1;
-         border-radius:999px;padding:4px 14px;font-size:12px;font-weight:500}
-  button.pillbtn:hover{background:rgba(148,163,184,.22);color:#fff;border-color:transparent}
-  button.danger{background:rgba(255,93,122,.12);border-color:#7c2740}
-  button.danger:hover{border-color:var(--red);color:var(--red)}
-  button:disabled{opacity:.4;cursor:not-allowed;transform:none}
-  input,select{background:rgba(30,41,59,.5);border:1px solid #334155;border-radius:8px;color:var(--ink);
-         padding:9px 12px;font:inherit;font-size:13px;width:100%}
-  input:focus,select:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(37,99,235,.25)}
-  input::placeholder{color:#7d8db0}
-  .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  /* sections are tab panes, not chart.css panels */
+  .panel{display:none;background:none;border:0;box-shadow:none;border-radius:0;max-width:1100px;margin:0 auto;padding:22px 24px 190px}
+  .panel.active{display:block}
+  .panelhead{font:600 16px/1.3 var(--f-ui);color:var(--ink-2);margin-bottom:14px}
+  .nextrow{margin-top:14px;display:flex;justify-content:flex-end}
+
+  .card{background:#fff;border:1px solid var(--rule);border-radius:var(--r);box-shadow:var(--shadow);padding:20px 22px;margin-bottom:16px}
+  .card h2{font:600 20px/1.2 var(--f-title);letter-spacing:.01em;color:var(--ink);margin-bottom:14px;display:flex;align-items:center;gap:10px;
+    padding-bottom:10px;border-bottom:1.5px solid var(--ink)}
+  .card h2 .n{width:26px;height:26px;border-radius:50%;background:var(--magenta);color:#fff;display:grid;place-items:center;font:600 13px/1 var(--f-ui);flex:none}
+
+  button,.next{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 14px;border-radius:var(--r);
+    border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);font:600 14px/1 var(--f-ui);cursor:pointer;
+    transition:background .15s var(--ease),color .15s var(--ease),border-color .15s var(--ease)}
+  button:hover,.next:hover{background:var(--ink);color:var(--paper)}
+  button.primary{background:var(--magenta);border-color:var(--magenta);color:#fff}
+  button.primary:hover{background:#860A58;border-color:#860A58}
+  button.danger{border-color:var(--red);color:var(--red);background:var(--paper)}
+  button.danger:hover{background:var(--red);color:#fff}
+  button.pillbtn{min-height:30px;padding:0 12px;border-radius:15px;border:1px solid var(--rule-2);font-size:13px;background:#fff}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  input,select{height:40px;padding:0 12px;border:1.5px solid var(--rule-2);border-radius:var(--r);background:#fff;color:var(--ink);font:400 15px/1 var(--f-ui);width:100%}
+  input:focus,select:focus{outline:none;border-color:var(--magenta);box-shadow:0 0 0 3px var(--magenta-wash)}
+  .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:stretch}
   .row > *{flex:1;min-width:120px}
-  .kv{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;color:var(--mut)}
+  .kv{display:flex;justify-content:space-between;gap:8px;font-size:13.5px;padding:4px 0;color:var(--ink-2);border-bottom:1px dotted var(--rule)}
   .kv b{color:var(--ink);font-weight:500;text-align:right;word-break:break-all}
   .kv b.ok{color:var(--green)} .kv b.bad{color:var(--red)} .kv b.warn{color:var(--amber)}
-  .nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
-  .node{border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;background:#0d1426}
-  .node .nid{font-size:10px;color:var(--dim);letter-spacing:.1em}
-  .node .nrows{font-size:18px;color:var(--cyan)}
-  .node.bad{border-color:#7c2740}
+  .hint{color:var(--ink-3);font-size:14px;margin-top:10px;line-height:1.55;max-width:none}
+
+  /* ledger nodes as chart lights */
+  .nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}
+  .node{border:1px solid var(--rule);border-radius:var(--r);padding:12px 10px 10px;text-align:center;background:#fff;position:relative}
+  .node::before{content:"";display:block;width:8px;height:18px;margin:0 auto 6px;background:var(--magenta);
+    clip-path:path("M4 18C2.4 12.5 2.4 6 4 0c1.6 6 1.6 12.5 0 18Z");opacity:.9}
+  .node .nid{font:600 12px/1 var(--f-title);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2)}
+  .node .nrows{font:italic 600 24px/1.2 var(--f-title);color:var(--ink)}
+  .node.bad{border-color:var(--red);background:var(--red-wash)}
+  .node.bad::before{background:var(--red)}
   .node.bad .nrows{color:var(--red)}
-  .feed{max-height:340px;overflow:auto;font-size:11.5px}
-  .feed .ev{padding:7px 9px;border-bottom:1px dashed #1d2a48;display:flex;gap:8px;align-items:baseline}
-  .feed .ev .seq{color:var(--dim);min-width:34px}
-  .feed .ev .ty{min-width:104px}
-  .ty.attest{color:var(--cyan)} .ty.publish{color:var(--violet)} .ty.enroll{color:var(--green)}
+
+  .feed{max-height:340px;overflow:auto;font-size:13px}
+  .feed .ev{padding:7px 9px;border-bottom:1px solid var(--rule);display:flex;gap:10px;align-items:baseline}
+  .feed .ev .seq{color:var(--ink-3);min-width:34px;font-style:italic}
+  .feed .ev .ty{min-width:120px;font-weight:600}
+  .ty.attest{color:var(--magenta)} .ty.publish{color:var(--violet)} .ty.enroll{color:var(--green)}
   .ty.distribute{color:var(--amber)} .ty.escrow_audit{color:var(--red)}
-  .ty.trace{color:#ff9d6b} .ty.station_receipt{color:#6bd2ff}
-  .verdict{border-radius:12px;padding:16px;text-align:center;margin:10px 0;border:1px solid}
-  .verdict.attr{border-color:#1f6f52;background:linear-gradient(180deg,#0b2b20,#0a1f1a)}
-  .verdict.unattr{border-color:#6b5a1f;background:linear-gradient(180deg,#2b250b,#1f1c0a)}
-  .verdict .big{font-size:21px;letter-spacing:.1em;font-weight:700}
-  .verdict.attr .big{color:var(--green)} .verdict.unattr .big{color:var(--amber)}
-  .verdict .small{color:var(--mut);font-size:11.5px;margin-top:6px}
-  .meter{height:8px;border-radius:6px;background:#0b1224;border:1px solid #22304f;overflow:hidden;margin:10px 0 4px}
-  .meter i{display:block;height:100%;background:linear-gradient(90deg,#2fe6a0,#3fd0ff);transition:width .6s}
-  .meter.hot i{background:linear-gradient(90deg,#ffc24b,#ff5d7a)}
-  .tscale{display:flex;justify-content:space-between;font-size:9.5px;color:var(--dim)}
-  table{width:100%;border-collapse:collapse;font-size:11px}
-  th{color:var(--dim);text-align:left;font-weight:500;padding:4px 6px;border-bottom:1px solid var(--line);letter-spacing:.08em}
-  td{padding:4px 6px;border-bottom:1px dashed #1a2742;color:var(--mut)}
-  td b{color:var(--ink);font-weight:500}
-  .rank{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;margin-top:4px;background:#0d1426;border:1px solid #1c2946}
-  .rank.top{border-color:#1f6f52;background:#0b2019}
-  .rank .who{min-width:110px;color:var(--ink)}
-  .rank .z{margin-left:auto;color:var(--cyan)}
-  .log{font-family:var(--font-mono)}
+  .ty.trace{color:#8A3B00} .ty.station_receipt{color:var(--cyan)}
+
+  .verdict{border-radius:var(--r);padding:18px;text-align:center;margin:12px 0;border:2px solid var(--ink);background:#fff}
+  .verdict.attr{border-color:var(--magenta)}
+  .verdict.unattr{border-color:var(--ink-3)}
+  .verdict .big{font:700 26px/1 var(--f-title);letter-spacing:.14em}
+  .verdict.attr .big{color:var(--magenta)} .verdict.unattr .big{color:var(--ink-2)}
+  .verdict .small{color:var(--ink-2);font-size:14px;margin-top:8px}
+  .meter{height:10px;border-radius:5px;background:var(--shoal);overflow:hidden;margin:12px 0 4px;position:relative}
+  .meter i{display:block;height:100%;background:var(--magenta)}
+  .meter.hot i{background:var(--ink-3)}
+  .tscale{display:flex;justify-content:space-between;font-size:12px;color:var(--ink-3);font-style:italic}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th{color:var(--ink-3);text-align:left;font:600 12px/1 var(--f-ui);letter-spacing:.08em;text-transform:uppercase;padding:10px 8px;background:var(--paper-2);border-bottom:1px solid var(--rule)}
+  td{padding:8px;border-bottom:1px solid var(--rule);color:var(--ink-2)}
+  td b{color:var(--ink);font-weight:600}
+  .rank{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--r);margin-top:6px;background:#fff;border:1px solid var(--rule)}
+  .rank.top{border-color:var(--magenta);background:var(--magenta-wash)}
+  .rank .who{min-width:110px;color:var(--ink);font-weight:600}
+  .rank .z{margin-left:auto;color:var(--magenta);font-style:italic;font-weight:600}
   .log div{padding:1px 0}
-  .log .t{color:var(--dim)} .log .g{color:var(--green)} .log .r{color:var(--red)} .log .c{color:var(--cyan)}
-  /* Console dock keeps terminal vibe — only place mono + uppercase persist */
-  .dock{position:fixed;bottom:0;left:0;right:0;z-index:30;background:#080d1a;
-        border-top:1px solid var(--line);box-shadow:0 -10px 30px rgba(0,0,0,.45);font-family:var(--font-mono)}
-  .dockhead{display:flex;align-items:center;gap:12px;padding:7px 18px;cursor:pointer;user-select:none}
-  .dockhead .dtitle{font-size:10px;letter-spacing:.18em;color:var(--dim)}
-  .dockhead .dlive{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);
-        animation:pulse 2s infinite}
+  .log .t{color:#8FA0AE} .log .g{color:#7BE3B0} .log .r{color:#FF9AA8} .log .c{color:#9CCFF0}
+
+  /* console dock: the one dark surface, a ship's log strip */
+  .dock{position:fixed;bottom:0;left:0;right:0;z-index:30;background:var(--ink);color:#DDE4EA;border-top:1.5px solid var(--ink)}
+  .dockhead{display:flex;align-items:center;gap:12px;padding:8px 18px;cursor:pointer;user-select:none}
+  .dockhead .dtitle{font:600 12px/1 var(--f-title);letter-spacing:.2em;color:#AEB9C4}
+  .dockhead .dlive{width:8px;height:8px;border-radius:50%;background:#7BE3B0;animation:pulse 2s infinite}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-  .dockhead .dlast{flex:1;font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;
-        text-overflow:ellipsis}
-  .dockhead .chev{color:var(--dim);font-size:11px;transition:.2s}
+  .dockhead .dlast{flex:1;font-size:12.5px;color:#DDE4EA;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dockhead .chev{color:#AEB9C4;font-size:12px;transition:.2s}
   .dock.min .chev{transform:rotate(180deg)}
-  .dockbody{height:150px;overflow-y:auto;overflow-x:hidden;padding:2px 18px 10px;font-size:11px;color:#9fb4da}
+  .dockbody{height:150px;overflow-y:auto;overflow-x:hidden;padding:2px 18px 10px;font-size:12.5px;color:#C9D2DA}
   .dock.min .dockbody{display:none}
-  .dlast.g{color:var(--green)} .dlast.r{color:var(--red)} .dlast.c{color:var(--cyan)}
-  .hint{color:#a8b8d4;font-size:12.5px;margin-top:8px;line-height:1.6}
-  iframe{width:100%;height:420px;border:1px solid var(--line);border-radius:10px;background:#fff}
-  .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .dlast.g{color:#7BE3B0} .dlast.r{color:#FF9AA8} .dlast.c{color:#9CCFF0}
+  iframe{width:100%;height:420px;border:1px solid var(--rule);border-radius:var(--r);background:#fff}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   @media(max-width:900px){.split{grid-template-columns:1fr}}
   .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  /* ============ LANDING (front door, pure CSS) ============ */
-  #landingView{background:#060b16 radial-gradient(700px 380px at 50% 18%,rgba(30,64,175,.28),transparent 70%);
-    min-height:calc(100vh - 63px);display:flex;align-items:center;justify-content:center;
-    padding:56px 24px 120px;text-align:center}
-  #landingView .hero{max-width:760px;margin:0 auto}
-  #landingView .badge{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.08em;color:#93c5fd;
-    background:rgba(30,64,175,.18);border:1px solid rgba(147,197,253,.3);border-radius:999px;padding:5px 14px;margin-bottom:18px}
-  #landingView h2{font-size:52px;line-height:1.05;font-weight:700;letter-spacing:-.02em}
-  #landingView h2 span{color:#93c5fd}
-  #landingView .tag{margin-top:12px;font-size:17px;color:#b6c4de}
-  #landingView .cta{margin-top:26px;display:flex;gap:12px;justify-content:center;align-items:center;flex-wrap:wrap}
-  #landingView .cta button{font-size:15px;padding:12px 30px;border-radius:10px}
-  #landingView .docs-btn{font-size:15px;font-weight:600;padding:12px 28px;border-radius:10px;text-decoration:none;
-    color:#cbd5e1;background:rgba(148,163,184,.1);border:1px solid rgba(255,255,255,.16)}
-  #landingView .docs-btn:hover{background:rgba(148,163,184,.2);color:#fff}
-  #landingView .backlink{margin-top:12px;font-size:12px;color:#7d8db0}
-  .pillars{display:flex;gap:14px;margin-top:36px;text-align:left}
-  .pillar{flex:1;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
-  .pillar h3{font-size:14px;font-weight:600;margin-bottom:6px}
-  .pillar p{font-size:13px;color:#a8b8d4;line-height:1.6}
-  @media(max-width:760px){.pillars{flex-direction:column}#landingView h2{font-size:36px}}
   #appView{padding-bottom:40px}
-  .flash{animation:fl .5s} @keyframes fl{0%{background:#1d2a4a}100%{background:transparent}}
+  .flash{animation:fl .5s} @keyframes fl{0%{background:var(--magenta-wash)}100%{background:transparent}}
+  @media(max-width:760px){.nodes{grid-template-columns:1fr 1fr 1fr}.labintro h1{font-size:28px}.tab{font-size:14px;padding:0 10px}}
 </style>
 </head>
 <body>
-<header>
-  <div class="logo">⛨</div>
-  <div>
-    <h1>TRACE<b>SEAL</b> · Command Center</h1>
-    <div class="sub">SIH 2026 · SIH26237 · MoD — post-quantum leak attribution · v3.1</div>
-  </div>
-  <div class="pill"><span class="dot" id="netdot"></span><span id="netlabel">3-node ledger · live</span><span style="opacity:.5">·</span><b id="meHead">not logged in</b></div>
+<header class="topbar">
+  <a class="brand" href="/"><span class="mk" id="labMark"></span><b>TRACESEAL</b><span>Forensic Lab</span></a>
+  <div class="spacer"></div>
+  <div class="netstate"><span class="dot" id="netdot"></span><span id="netlabel">3-node ledger · live</span><span style="opacity:.5">·</span><b id="meHead">not signed in</b></div>
 </header>
-
-<!-- ============ LANDING (front door) ============ -->
-<div id="landingView">
-  <div class="hero">
-    <div class="badge">SIH 2026 · SIH26237 · Ministry of Defence</div>
-    <h2>Trace<span>Seal</span></h2>
-    <div class="tag">Post-Quantum Document Sealing &amp; Leak Attribution</div>
-    <div class="cta"><button class="primary" onclick="enterApp()">Launch Command Center</button><a class="docs-btn" href="/guide">Documentation</a></div>
-    <div class="backlink">Air-gapped demo · 3-node ledger · ML-DSA-65 + ML-KEM-768</div>
-    <div class="pillars">
-      <div class="pillar"><h3>Air-Gapped Auditing</h3><p>Append-only ledger with quorum ACKs, checkpoints and separate audit log.</p></div>
-      <div class="pillar"><h3>ML-KEM-768 Encryption</h3><p>One AES-256-GCM ciphertext, per-recipient KEM wraps, 2-of-3 escrow.</p></div>
-      <div class="pillar"><h3>Provable Attribution</h3><p>Fair re-sync tracer, 6σ verdict, ranking and watermark proof chain.</p></div>
-    </div>
-  </div>
+<div id="landingView" hidden></div>
+<div class="labintro">
+  <div><h1>Forensic Lab</h1><p>The engineers' console: every step of the pipeline, the ledger feed, tamper and kill drills, and the full attack matrix. Officers and investigators use the Officer station and Authority console instead.</p></div>
+  <a class="btn ghost sm" href="/guide">Walkthrough</a>
 </div>
-
 <div id="appView" style="display:none">
 <!-- ============ 6 HORIZONTAL TABS ============ -->
 <nav class="tabs">
@@ -215,10 +166,10 @@
 <div class="card" id="loginbar">
   <div class="login-grid">
     <input id="luser" placeholder="username (e.g. admin)" value="admin"/>
-    <input id="lpass" type="password" placeholder="password" value="admin_pass"/>
+    <input id="lpass" type="password" placeholder="password"/>
     <button class="primary" onclick="login()">Login</button>
   </div>
-  <div class="row quickrow" style="align-items:center">
+  <div class="row quickrow" id="quickrow" style="align-items:center" hidden>
     <span class="hint" style="margin:0">Quick sign-in:</span>
       <button class="pillbtn" onclick="loginAs('admin')">admin</button>
       <button class="pillbtn" onclick="loginAs('investigator')">investigator</button>
@@ -226,7 +177,7 @@
       <button class="pillbtn" onclick="loginAs('auditor')">auditor</button>
     <span class="kv me"><span>Acting as&nbsp;</span><b id="meLabel">— not logged in —</b></span>
   </div>
-  <div class="hint">Demo passwords are <b>username_pass</b> (e.g. admin_pass). Admin is the system owner (all permissions); other roles are least-privilege — try TRACE as recipient_b and watch it refuse. Signed in as <b>admin</b>? Go to Tab 2 — you will not need this card again unless you switch roles.</div>
+  <div class="hint" id="demoHint" hidden>Demo mode: development passwords are <b>username_pass</b> (e.g. admin_pass). Admin is the system owner (all permissions); other roles are least-privilege: try TRACE as recipient_b and watch it refuse.</div>
 </div>
 
   <div class="card">
@@ -450,7 +401,7 @@
     </div>
   </div>
 </section>
-<div style="text-align:center;padding:0 0 120px"><button onclick="exitApp()" style="background:none;border:none;color:#7d8db0;font-size:12px;cursor:pointer">← Back to landing</button></div>
+<div style="text-align:center;padding:0 0 120px"><a class="btn ghost sm" href="/">Back to overview</a></div>
 </div><!-- /#appView -->
 
 <!-- ============ CONSOLE DOCK — inside app only ============ -->
@@ -464,6 +415,7 @@
   <div class="dockbody log" id="log"></div>
 </div>
 
+<script src="/static/ts/chart.js"></script>
 <script>
 let COPIES = [], LEAKS = [], DOCS = [];
 let TRACE_DONE = false;
@@ -808,20 +760,18 @@ async function auditShow(){
 }
 /* ---------------- landing / app views (hash route: reload-safe) ---------------- */
 function enterApp(){
-  $("landingView").style.display="none"; $("appView").style.display="block";
+  $("appView").style.display="block";
   $("dock").style.display="block";
-  try{ if(window.location.hash!=="#/app") history.replaceState(null,"","/#/app"); }catch(e){}
   showTab(1); refresh();
 }
-function exitApp(){
-  $("appView").style.display="none"; $("landingView").style.display="flex";
-  $("dock").style.display="none";
-  try{ history.replaceState(null,"","/"); }catch(e){}
-}
+function exitApp(){ location.href = "/"; }
+document.getElementById("labMark").innerHTML = TS.mark(26);
+// one-click demo sign-ins only while the station runs in demo mode
+fetch("/api/status").then(r=>r.json()).then(st=>{
+  if(st.demo_mode){ $("quickrow").hidden=false; $("demoHint").hidden=false; }
+}).catch(()=>{});
 refresh(); setInterval(refresh, 5000);
-showTab(1);
-// Deep link: #/app (reload-safe) or legacy /app path
-try{ if(window.location.hash==="#/app"||window.location.pathname==="/app") enterApp(); }catch(e){}
+enterApp();
 (async()=>{ // restore persisted login, if the token is still valid
   if(!TOK) return;
   try{

@@ -38,7 +38,10 @@ console under *My password*, which also re-seals the matching custodian key):
 | `authority_head` | `authority_head_pass` | Forensic Authority console, escrow custodian AUT2 |
 | `authority` | `authority_pass` | escrow custodian AUT1 (second approver) |
 | `admin` | `admin_pass` | system owner, escrow custodian AUT3 |
-| officers | set when the Authority issues their keys | Officer station |
+| `IN04471` · `IN05102` · `IN03318` | `anchor-4471` · `anchor-5102` · `anchor-3318` | Officer station (created by `demo/seed_demo.py`) |
+
+Seed the demo cast once the server runs: `python demo/seed_demo.py 8000`.
+The full click-by-click walkthrough, with screenshots, is served at `/guide`.
 
 ## Architecture (one picture)
 

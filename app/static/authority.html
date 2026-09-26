@@ -435,9 +435,11 @@
       return;
     }
     let c, esc_;
+    // inert while switching, so a fast click can never act on the previous case
+    host.style.pointerEvents = "none"; host.style.opacity = ".5";
     try {
       [c, esc_] = await Promise.all([TS.get("/api/case/get", { case_id: S.caseId, token: S.tok }), TS.get("/api/escrow/list", { token: S.tok })]);
-    } catch (e) { host.innerHTML = '<div class="panel empty"><h3>Could not load this investigation</h3><p>' + esc(e.message) + "</p></div>"; return; }
+    } catch (e) { host.style.pointerEvents = ""; host.style.opacity = ""; host.innerHTML = '<div class="panel empty"><h3>Could not load this investigation</h3><p>' + esc(e.message) + "</p></div>"; return; }
     await loadStatus();
     const reqs = (esc_.requests || []).filter((r) => r.case_id === c.case_id).sort((a, b) => (b.created || 0) - (a.created || 0));
     // an approved request governs the case; otherwise show the newest open one
@@ -471,6 +473,7 @@
       (traced ? verdictHTML(c) : '<p class="muted">The verdict appears after the trace: ATTRIBUTED only beyond 6σ with a 2σ margin and a valid proof chain; otherwise UNATTRIBUTED.</p>') +
       "</div></section></div>";
 
+    host.style.pointerEvents = ""; host.style.opacity = "";
     wireEvidence(c); wireEscrow(c, req); wireTrace(c); wireVerdict(c);
   }
 
@@ -620,8 +623,8 @@
     if (k === "attestation_signature") return ok ? "Valid: the opening was signed with this officer's registered key" : "Invalid: the signature does not match the registered key";
     if (k === "pn_commitment") return ok ? "The recovered mark matches the commitment recorded at opening" : v;
     if (k === "chain") return (m = /\((\d+) rows\)/.exec(v)) && ok ? "Intact across all " + m[1] + " entries" : ok ? "Intact" : v;
-    if (k === "station_receipt") return (m = /(\d)\/(\d) station/.exec(v)) && ok ? "Time-stamped and co-signed by " + m[1] + " of " + m[2] + " station keys" : v;
-    if (k === "checkpoint") return (m = /sigs=(\d)/.exec(v)) && ok ? "Inside a checkpoint signed by " + m[1] + " authorities" : ok ? "Inside a signed checkpoint" : "Not covered by a signed checkpoint";
+    if (k === "station_receipt") return (m = /(\d) of (\d) ledger nodes/.exec(v)) && ok ? "Time-stamped and co-signed by " + m[1] + " of " + m[2] + " ledger nodes" : v;
+    if (k === "checkpoint") return (m = /sigs=(\d)/.exec(v)) && ok ? "Inside a Merkle checkpoint signed by " + m[1] + " ledger nodes" : ok ? "Inside a signed checkpoint" : "Not covered by a signed checkpoint";
     if (k === "escrow_releases") return ok ? "Key material released under two approvals, recorded on the ledger" : v;
     return v;
   }

@@ -2,13 +2,11 @@
 
 ### SIH 2026 · SIH26237 · Ministry of Defence (Indian Navy, WESEE)
 
-**v4.0 is a new document, not an edit of v3.1.** v3.1 remains the
-authoritative reference for the cryptographic and forensic core (PQC
-envelope, watermark engine, tracer, ledger protocol, benchmarks) — NONE of
-that changed. v4.0 specifies the application layer built around it per
-PROMPT_SIH: Navy officer workflow, recipient-owned keys, genuinely
-distributed local DLT, explicit threat model. Where v4.0 and v3.1 overlap,
-v4.0 governs the app; v3.1 governs the math.
+This is the single authoritative design document: the cryptographic and
+forensic core (post-quantum envelope, custodian escrow, watermark engine
+TS-WM2, tracer, ledger protocol) and the application layer around it (Navy
+officer workflow, recipient-owned keys, distributed local ledger, threat
+model). The operator walkthrough is served in the app at /guide.
 
 Status language: IMPLEMENTED = in repo, tested, demoable. ROADMAP = named
 future work, never claimed as done.
@@ -72,10 +70,11 @@ z-scores, or ledger internals.
 
 ## 8. Cryptographic architecture
 
-Unchanged from v3.1: AES-256-GCM content, ML-KEM-768 per-recipient envelope,
-ML-KEM-sealed DEK at rest, HKDF session PNs, Shamir 2-of-3 escrow (+DEK-seal
-recovery shares), canonical 90B attestations, ML-DSA-65 everywhere, station
-receipts (payload v2). Real kyber-py/dilithium-py — no simulation, no RSA,
+AES-256-GCM content, ML-KEM-768 per-recipient envelope, DEK sealed at rest
+under the station vault key, HKDF session PNs, Shamir 2-of-3 escrow sealed per
+custodian (+DEK-seal recovery shares), canonical 90B attestations, ML-DSA-65
+for attestations, custodian approvals, node checkpoints and station receipts
+(payload v2). Real kyber-py/dilithium-py — no simulation, no RSA,
 no X25519, no cloud KMS.
 
 ## 9. Watermark derivation

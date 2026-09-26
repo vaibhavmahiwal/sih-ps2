@@ -21,6 +21,7 @@ import os
 import time
 
 from . import audit
+from .storelock import serialized
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OFFICERS_FILE = os.path.join(ROOT, "storage", "officers.json")
@@ -29,6 +30,7 @@ DEFAULT_LIFETIME_DAYS = 365
 STATUSES = ("ACTIVE", "REVOKED")
 
 
+@serialized
 class OfficerStore:
     """Persistent officer registry with time-derived expiry."""
 
