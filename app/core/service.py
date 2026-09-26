@@ -30,6 +30,17 @@ from .watermark import (Tracer, mark_pdf, render_page_gray,
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# Issued-copy retention (§42): released recipient copies are needed for the
+# demo leak flow, but must not accumulate forever on server disk. Copies
+# older than COPY_TTL_SECONDS are purged by the janitor (boot + after every
+# decrypt) with a COPY_PURGED ledger row. Override with TRACESEAL_COPY_TTL
+# (0 disables purging). Re-decrypting re-issues a FRESH session — which is
+# forensically healthier anyway.
+COPY_TTL_SECONDS = int(os.environ.get("TRACESEAL_COPY_TTL", "3600"))
+
+# replay-seen cap: bounded memory/disk for the file-backed set below.
+REPLAY_SEEN_MAX = 100000
+
 
 def b64(b: bytes) -> str:
     return base64.b64encode(b).decode()
@@ -150,6 +161,10 @@ class TraceSealSystem:
             with open(seals) as f:
                 self.dek_seals = json.load(f)
         self._migrate_user_files()
+        try:
+            self.purge_issued_copies()  # boot janitor: no stale copies (§42)
+        except Exception:
+            pass
 
     def _migrate_user_files(self):
         """One-way migration to key ownership (§9): legacy users/<RID>.json
@@ -327,6 +342,75 @@ class TraceSealSystem:
                 "escrow": "ss + DEK-seal sealed under 2-of-3 authority shares",
                 "dek": "wrapped with HKDF(ss_i) (envelope); at-rest seal: authority ML-KEM"}
 
+    # ------------------------------------------------------------ replay guard (§21)
+    def _replay_path(self):
+        return os.path.join(self.storage, "replay_seen.json")
+
+    def _replay_seen_ids(self):
+        try:
+            with open(self._replay_path()) as f:
+                ids = json.load(f)
+            return set(ids) if isinstance(ids, list) else set()
+        except Exception:
+            return set()
+
+    def _replay_mark(self, event_id: str) -> None:
+        try:
+            seen = self._replay_seen_ids()
+            seen.add(event_id)
+            while len(seen) > REPLAY_SEEN_MAX:
+                seen.pop()
+            tmp = self._replay_path() + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(sorted(seen)[-REPLAY_SEEN_MAX:], f)
+            os.replace(tmp, self._replay_path())
+        except Exception:
+            pass
+
+    def _require_fresh_attestation(self, payload_b64: str, sig_b64: str) -> str:
+        """Reject a duplicate attestation submission (§21). The server mints
+        fresh session_ids per decrypt so legitimate traffic never collides;
+        a repeat means a replayed submission. File-backed: survives restarts."""
+        import hashlib as _hl
+        event_id = _hl.sha256((payload_b64 + sig_b64).encode()).hexdigest()
+        if event_id in self._replay_seen_ids():
+            self.ledger.append("replay_detected", {"event_id": event_id[:16] + "…"})
+            raise ValueError("REPLAY DETECTED — identical attestation already accepted")
+        self._replay_mark(event_id)
+        return event_id
+
+    # ------------------------------------------------------------ copy janitor (§42)
+    def copy_ttl(self) -> int:
+        return COPY_TTL_SECONDS
+
+    def purge_issued_copies(self) -> dict:
+        """Delete released recipient copies (*.pdf, never *.json key files)
+        older than the TTL. Returns counts; appends one COPY_PURGED row."""
+        import time as _t
+        ttl = self.copy_ttl()
+        if ttl <= 0:
+            return {"purged": 0, "why": "purging disabled (TTL<=0)"}
+        now, gone = _t.time(), []
+        try:
+            names = os.listdir(self.users_dir)
+        except OSError:
+            return {"purged": 0, "why": "no users dir"}
+        for fn in names:
+            if not fn.endswith(".pdf"):
+                continue  # key files (*.json) are never touched
+            p = os.path.join(self.users_dir, fn)
+            try:
+                if now - os.path.getmtime(p) > ttl:
+                    os.remove(p)
+                    gone.append(fn)
+            except OSError:
+                continue
+        if gone:
+            self.ledger.append("COPY_PURGED", {"files": len(gone),
+                                              "ttl_seconds": ttl})
+        return {"purged": len(gone), "ttl_seconds": ttl,
+                "files": [g[:32] + "…" for g in gone[:10]]}
+
     # ------------------------------------------------------------ R1/R2/R3: ACK-gated decrypt
     def decrypt_and_mark(self, doc_id: str, rid: str, dpi: int = 150,
                          alpha: float = None, mode: str = None) -> dict:
@@ -369,6 +453,8 @@ class TraceSealSystem:
             raise KeyError(f"unknown recipient {rid}")
         if not ML_DSA_65.verify(reg_pk, payload, att_sig):
             raise ValueError("attestation signature invalid against registered key — refused")
+        # replay gate: identical attestation submitted twice is refused (§21)
+        self._require_fresh_attestation(pkg["payload"], pkg["sig"])
         event = {"doc_id": doc_id, "rid": rid, "session_id": pkg["session_id"],
                  "pn_commit": pkg["pn_commit"], "payload": pkg["payload"],
                  "sig": pkg["sig"], "client_ts": pkg["client_ts"]}
@@ -406,6 +492,10 @@ class TraceSealSystem:
         self.ledger.append("DECRYPTION_RELEASED", {
             "doc_id": doc_id, "rid": rid, "session_id": session_id.hex(),
             "attest_seq": res["seq"], "saved_as": out_name})
+        try:
+            self.purge_issued_copies()  # retire copies older than TTL (§42)
+        except Exception:
+            pass
         return {
             "rid": rid, "doc_id": doc_id, "session_id": session_id.hex(),
             "pn_commit": commit.hex()[:16] + "…",

@@ -98,7 +98,10 @@
 </section>
 
 <section class="panel" id="p3" style="display:none">
-  <div class="card"><h2>Documents</h2><div id="docTable" class="hint">—</div></div>
+  <div class="card"><h2>Documents</h2><div id="docTable" class="hint">—</div>
+    <div class="row"><button onclick="purgeCopies()">Purge old copies (TTL)</button></div>
+    <div class="hint">Retires released copies older than the TTL — key files untouched, re-decrypt re-issues.</div>
+  </div>
 </section>
 
 <section class="panel" id="p4" style="display:none">
@@ -188,6 +191,10 @@ async function cTrace(){
 async function docs(){
   const st=await fetch("/api/status").then(r=>r.json());
   $("docTable").innerHTML=(st.doc_list||[]).map(d=>`<div class="kv"><span><b>${d.doc_id}</b> ${d.name}</span><b>sealed: ${d.wrapped.join(",")||"—"}</b></div>`).join("")||"—";
+}
+async function purgeCopies(){
+  const r=await api("/api/copies/purge",{});
+  log(`purged ${r.purged} old copies (TTL ${r.ttl_seconds}s)`);
 }
 async function health(){
   const h=await fetch("/api/ledger/health?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>null);

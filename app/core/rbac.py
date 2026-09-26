@@ -38,7 +38,7 @@ PERMISSIONS = {
     "OFFICER":      {"mine", "decrypt", "send", "receive", "distribute_view",
                       "policy_view", "status"},
     "FORENSIC_AUTHORITY": {"enroll", "publish", "distribute", "policy",
-                           "keys", "revoke", "status", "rows", "nodes",
+                           "keys", "revoke", "copies", "status", "rows", "nodes",
                            "perf", "users", "officers", "case_create",
                            "case_list", "case_get", "evidence_upload",
                            "trace", "report", "batch_trace", "verify",
