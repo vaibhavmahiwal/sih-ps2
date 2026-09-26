@@ -3,39 +3,275 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>TraceSeal — SIH26237</title>
+<title>TraceSeal · SIH26237</title>
+<link rel="icon" href="data:,"/>
+<link rel="stylesheet" href="/static/ts/chart.css"/>
 <style>
-  :root{--bg:#0a0f1c;--panel:#121a2e;--line:#22304f;--ink:#e8eefc;
-        --mut:#8fa3c8;--dim:#5c6f94;--cyan:#3fd0ff}
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
-       color:var(--ink);font:14px/1.6 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
-  main{max-width:860px;margin:0 auto;padding:60px 22px;text-align:center}
-  .badge{color:var(--mut);letter-spacing:.2em;font-size:11px}
-  h1{font-size:44px;letter-spacing:.1em;margin:12px 0} h1 span{color:var(--cyan)}
-  .tag{color:var(--mut);margin-bottom:30px}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;text-align:left}
-  @media(max-width:640px){.grid{grid-template-columns:1fr}}
-  a.card{display:block;background:linear-gradient(180deg,var(--panel),#17203a);border:1px solid var(--line);
-    border-radius:14px;padding:18px;text-decoration:none;color:var(--ink)}
-  a.card:hover{border-color:var(--cyan)}
-  a.card h2{font-size:13px;letter-spacing:.14em;color:var(--cyan);margin-bottom:6px}
-  a.card p{color:var(--mut);font-size:12px}
-  .foot{color:var(--dim);font-size:11px;margin-top:26px}
+  .hero{min-height:max(660px,100vh);margin:16px;display:grid;grid-template-columns:minmax(360px,520px) 1fr;overflow:hidden}
+  .hero .art{position:absolute;inset:6px;overflow:hidden}
+  .hero .art svg{position:absolute;inset:0;width:100%;height:100%}
+  .inset{position:relative;z-index:2;margin:34px 0 34px 34px;align-self:start;background:var(--paper);
+    border:1.5px solid var(--ink);display:flex;flex-direction:column}
+  .inset .cartouche{border:0;border-bottom:1.5px solid var(--ink);text-align:left;padding:18px 24px}
+  .inset .cartouche .t{font-size:46px}
+  .inset .body{padding:22px 24px 24px;display:grid;gap:18px}
+  .inset h1{font-size:clamp(30px,3vw,38px);line-height:1.05;letter-spacing:0}
+  .inset h1 em{font-style:italic;font-weight:500;color:var(--magenta)}
+  .inset p{color:var(--ink-2);font-size:16.5px}
+  .ctas{display:grid;gap:10px}
+  .door{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px;padding:14px 16px;
+    border:1.5px solid var(--ink);border-radius:var(--r);text-decoration:none;color:var(--ink);background:#fff;
+    transition:background .15s var(--ease),color .15s var(--ease),transform .2s var(--ease)}
+  .door b{display:block;font:700 18px/1.1 var(--f-title);letter-spacing:.08em;text-transform:uppercase}
+  .door small{display:block;color:var(--ink-3);font-size:14px;margin-top:3px}
+  .door:hover{transform:translateX(3px)}
+  .door.primary{background:var(--magenta);border-color:var(--magenta);color:#fff}
+  .door.primary small{color:#F6D3E7}
+  .door.primary:hover{background:#860A58}
+  .minor{display:flex;gap:18px;flex-wrap:wrap;font-size:15px}
+  .minor a{display:inline-flex;gap:6px;align-items:center;color:var(--ink-2);text-decoration:none}
+  .minor a:hover{color:var(--magenta)}
+
+  /* live strip: the chart's scale bar, drawn from the running system */
+  .live{position:absolute;z-index:2;right:28px;top:26px;display:flex;align-items:center;gap:22px;flex-wrap:wrap;
+    background:var(--paper);border:1.5px solid var(--ink);padding:10px 16px}
+  .live .readout{display:flex;gap:18px;font-size:14px;color:var(--ink-2)}
+  .live .readout b{font:600 20px/1 var(--f-title);color:var(--ink);display:block;letter-spacing:.02em}
+  .live .tag{font:600 11px/1 var(--f-title);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);writing-mode:vertical-rl;transform:rotate(180deg)}
+
+  /* story overlay animation: route plotted, then the leak's bearing */
+  .story .track{stroke-dasharray:1400;stroke-dashoffset:1400;animation:plot 2.6s .3s var(--ease) forwards}
+  .story .fix{opacity:0;animation:pop .5s var(--ease) forwards}
+  .story .bearing{stroke-dasharray:600;stroke-dashoffset:600;animation:plot 1.6s 3.6s var(--ease) forwards}
+  .story .leak{opacity:0;animation:pop .5s 3.2s var(--ease) forwards}
+  .story .found{opacity:0;animation:pop .6s 5s var(--ease) forwards}
+  @keyframes plot{to{stroke-dashoffset:0}}
+  @keyframes pop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:scale(1)}}
+  .story .fix,.story .leak,.story .found{transform-box:fill-box;transform-origin:center}
+  .story .flare{fill:var(--magenta);animation:flash 3s var(--ease) infinite;transform-box:fill-box;transform-origin:50% 100%}
+
+  section.leg{max-width:1180px;margin:0 auto;padding:88px 24px 0}
+  section.leg>h2{font-size:36px;max-width:22ch}
+  section.leg>.lede{margin-top:12px}
+
+  .route{margin-top:40px;display:grid;grid-template-columns:repeat(4,1fr);gap:0;position:relative}
+  .route::before{content:"";position:absolute;left:12%;right:12%;top:27px;border-top:2px dashed var(--magenta)}
+  .stop{position:relative;padding:0 18px;display:grid;grid-template-rows:56px auto 1fr auto;gap:12px;justify-items:start;align-items:start}
+  .stop .buoy{width:56px;height:56px;border-radius:50%;border:2px solid var(--ink);background:var(--paper);display:grid;place-items:center;position:relative;z-index:1}
+  .stop .buoy .i{width:24px;height:24px}
+  .stop:nth-child(4) .buoy{background:var(--magenta);border-color:var(--magenta);color:#fff}
+  .stop h3{font-size:21px}
+  .stop p{font-size:15px;color:var(--ink-2)}
+  .stop .note{font:italic 400 14px/1.35 var(--f-ui);color:var(--magenta)}
+
+  .split{display:grid;grid-template-columns:1.2fr 1fr;gap:32px;margin-top:36px;align-items:start}
+  .notes{border:1.5px solid var(--ink);background:#fff}
+  .notes h3{font:700 14px/1 var(--f-title);letter-spacing:.24em;text-transform:uppercase;padding:14px 18px;border-bottom:1.5px solid var(--ink)}
+  .notes dl{display:grid;grid-template-columns:auto 1fr}
+  .notes dt,.notes dd{padding:11px 18px;border-bottom:1px solid var(--rule);font-size:15px}
+  .notes dt{font-weight:600;border-right:1px solid var(--rule)}
+  .notes dd{color:var(--ink-2)}
+  .notes dl>*:nth-last-child(-n+2){border-bottom:0}
+
+  footer{max-width:1180px;margin:88px auto 0;padding:22px 24px 40px;border-top:1.5px solid var(--ink);display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--ink-3);font-size:14px}
+
+  @media (max-width:980px){
+    .hero{grid-template-columns:1fr;min-height:auto}
+    .inset{margin:22px 22px 0}
+    .hero .storywrap{position:relative;height:380px}
+    .live{position:relative;right:auto;bottom:auto;margin:0 22px 22px;justify-content:center}
+    .route{grid-template-columns:1fr 1fr;row-gap:36px}
+    .route::before{display:none}
+    .split{grid-template-columns:1fr}
+  }
+  @media (max-width:560px){
+    .hero{margin:10px}
+    .inset{margin:16px 16px 0}
+    .inset .cartouche .t{font-size:36px}
+    .route{grid-template-columns:1fr}
+    .live .readout{gap:12px}
+    .live .tag{display:none}
+    section.leg{padding-top:64px}
+    section.leg>h2{font-size:30px}
+  }
 </style>
 </head>
 <body>
-<main>
-  <div class="badge">SIH 2026 · SIH26237 · MINISTRY OF DEFENCE</div>
-  <h1>TRACE<span>SEAL</span></h1>
-  <div class="tag">Offline, post-quantum document sealing &amp; leak attribution.<br/>Log in, send documents, decrypt documents — the cryptography works underneath.</div>
-  <div class="grid">
-    <a class="card" href="/officer"><h2>OFFICER →</h2><p>Sign in with Navy ID. Send classified documents, receive, decrypt. No technical jargon.</p></a>
-    <a class="card" href="/authority"><h2>FORENSIC AUTHORITY →</h2><p>Manage officers, investigate leaks, run traces, inspect ledger health.</p></a>
-    <a class="card" href="/guide"><h2>DOCUMENTATION →</h2><p>Step-by-step runbook: what to click, what appears, what it means.</p></a>
-    <a class="card" href="/lab"><h2>FORENSIC LAB →</h2><p>Advanced console: attack matrix, raw ledger feed, checkpoints. Engineers only.</p></a>
+<header class="hero neat" aria-label="TraceSeal">
+  <div class="art" id="art"></div>
+
+  <div class="inset">
+    <div class="cartouche">
+      <div style="display:flex;align-items:center;gap:12px"><span id="mk"></span><div class="t">TraceSeal</div></div>
+      <div class="s">SIH 2026 · SIH26237 · Ministry of Defence</div>
+    </div>
+    <div class="body">
+      <h1>One document.<br>A different <em>invisible mark</em> every time it is opened.</h1>
+      <p>Classified PDFs are sealed offline with post-quantum keys. Each decryption stamps a watermark unique to that officer and that session, signed with the officer's own key and recorded on a three-node ledger before a single pixel appears. When a copy leaks, the Forensic Authority traces it back, or says plainly that it cannot.</p>
+      <nav class="ctas" aria-label="Open an app">
+        <a class="door primary" href="/officer"><span id="d1"></span><span><b>Officer station</b><small>Send, receive and open classified documents</small></span><span id="c1"></span></a>
+        <a class="door" href="/authority"><span id="d2"></span><span><b>Forensic Authority</b><small>Officers, leak investigations, ledger health</small></span><span id="c2"></span></a>
+      </nav>
+      <div class="minor">
+        <a href="/guide" id="g"></a>
+        <a href="/lab" id="l"></a>
+      </div>
+    </div>
   </div>
-  <div class="foot">Air-gapped demo · ML-DSA-65 + ML-KEM-768 · 3-node offline DLT · no cloud, no internet</div>
+
+  <div class="storywrap"></div>
+
+  <div class="live" aria-live="polite">
+    <span class="tag">Live</span>
+    <div id="lights" style="display:flex;gap:16px"></div>
+    <div class="readout">
+      <span><b id="rRows">—</b>ledger rows</span>
+      <span><b id="rChain">—</b>chain</span>
+      <span><b id="rDocs">—</b>documents</span>
+      <span><b id="rSess">—</b>openings</span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="leg" aria-labelledby="h-how">
+    <h2 id="h-how">How a leaked copy becomes a name</h2>
+    <p class="lede">Attribution is created at the moment of opening, not at distribution. Every officer receives the same ciphertext; only the opening makes a copy theirs.</p>
+    <div class="route">
+      <div class="stop"><span class="buoy" data-i="send"></span><h3>Send</h3><p>One AES-256-GCM ciphertext. The document key is sealed separately for each recipient with ML-KEM-768.</p></div>
+      <div class="stop"><span class="buoy" data-i="sign"></span><h3>Open</h3><p>A fresh session fingerprint is derived and embedded. The officer signs the event with their own ML-DSA-65 key.</p><span class="note">No pixels until two of three ledger nodes acknowledge.</span></div>
+      <div class="stop"><span class="buoy" data-i="alert"></span><h3>Leak</h3><p>A copy surfaces: forwarded, recompressed, cropped. The mark survives ordinary handling.</p></div>
+      <div class="stop"><span class="buoy" data-i="trace"></span><h3>Trace</h3><p>Every candidate session is scored the same way. Only a score beyond the 6σ safety contour, with a clear margin and a valid proof chain, names an officer.</p><span class="note">Otherwise: UNATTRIBUTED. Never a guess.</span></div>
+    </div>
+  </section>
+
+  <section class="leg" aria-labelledby="h-notes">
+    <h2 id="h-notes">What is on the chart, and what is not</h2>
+    <div class="split">
+      <div class="notes">
+        <h3>Chart notes</h3>
+        <dl>
+          <dt>Key encapsulation</dt><dd>ML-KEM-768 (FIPS 203), per recipient</dd>
+          <dt>Signatures</dt><dd>ML-DSA-65 (FIPS 204): attestations, checkpoints</dd>
+          <dt>Content</dt><dd>AES-256-GCM, one ciphertext for all recipients</dd>
+          <dt>Watermark</dt><dd>DCT coefficient pairs, per officer and per session</dd>
+          <dt>Ledger</dt><dd>Three node processes, 2-of-3 acknowledgement, Merkle checkpoints</dd>
+          <dt>Decision rule</dt><dd>Attribute only above 6σ with a 2σ margin over the runner-up</dd>
+          <dt>Network</dt><dd>None. Loopback only; no cloud, no CDN, no telemetry</dd>
+        </dl>
+      </div>
+      <div class="caution">
+        <h3>Caution</h3>
+        <ul>
+          <li>The viewing client is trusted. Production closes this with a native client and remote attestation.</li>
+          <li>Screenshots, phone photos and print-and-scan come back UNATTRIBUTED by design.</li>
+          <li>Two recipients comparing copies can isolate watermark coefficients; collusion-resistant codes are roadmap.</li>
+          <li>Revoking an officer stops future openings, not copies already released.</li>
+          <li>This demonstration runs every trust domain on one machine; separation is logical, not physical.</li>
+          <li>Attribution is a verified association between a leaked mark and a signed opening, not physical proof against a person.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
 </main>
+
+<footer>
+  <span>TraceSeal · offline permissioned ledger · post-quantum sealing</span>
+  <span>Air-gapped build: every asset is served by this machine</span>
+</footer>
+
+<script src="/static/ts/chart.js"></script>
+<script>
+(function () {
+  const { $, $$, icon } = TS;
+  $("#mk").innerHTML = TS.mark(40);
+  $("#d1").innerHTML = icon("inbox", "lg"); $("#d2").innerHTML = icon("trace", "lg");
+  $("#c1").innerHTML = icon("chevron"); $("#c2").innerHTML = icon("chevron");
+  $("#g").innerHTML = icon("book") + "Demo guide";
+  $("#l").innerHTML = icon("flask") + "Forensic lab (engineers)";
+  $$(".buoy").forEach((b) => (b.innerHTML = icon(b.dataset.i)));
+
+  // plate: harbour backdrop + the story plotted on the same grid. Both are
+  // anchored right (xMaxYMid) so the plot stays clear of the text inset.
+  const lbl = function (x, y, txt, extra) {
+    return '<text x="' + x + '" y="' + y + '" ' + (extra || "") + ' paint-order="stroke" stroke="var(--paper)" stroke-width="5" stroke-linejoin="round">' + txt + "</text>";
+  };
+  const B = [712, 236], J = [640, 430], LEAK = [936, 470];
+  const story =
+    '<svg class="story" viewBox="0 0 1000 640" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">' +
+    '<g font-family="Barlow" font-size="15">' +
+    // a rock for ledger B
+    '<path d="M950 176c8-9 26-8 32 2 5 9-3 19-17 19-12 0-21-12-15-21Z" fill="var(--land)" stroke="var(--ink)" stroke-width="1.2"/>' +
+    // sender station on the southern shore
+    '<g class="fix" style="animation-delay:.1s"><rect x="588" y="573" width="20" height="20" fill="var(--ink)"/>' + lbl(616, 589, "Officer A · sends", 'font-weight="600"') + "</g>" +
+    // plotted track: one ciphertext, branching to three recipients
+    '<path class="track" d="M598 573 C 600 520 615 470 ' + J.join(" ") + ' M' + J.join(" ") + ' C 660 360 680 290 ' + B.join(" ") + ' M' + J.join(" ") + ' C 720 410 800 370 862 350 M' + J.join(" ") + ' C 600 400 575 370 560 330" fill="none" stroke="var(--magenta)" stroke-width="2.4"/>' +
+    '<circle class="fix" style="animation-delay:1.1s" cx="' + J[0] + '" cy="' + J[1] + '" r="5.5" fill="var(--magenta)"/>' +
+    '<g class="fix" style="animation-delay:1.1s">' + lbl(J[0] + 14, J[1] + 22, "one ciphertext", 'font-style="italic" fill="var(--magenta)"') + "</g>" +
+    [[B[0], B[1], "B", 1], [862, 350, "C", 1], [560, 330, "D", -1]].map(function (a, k) {
+      const tx = a[3] > 0 ? a[0] + 20 : a[0] - 20;
+      return '<g class="fix" style="animation-delay:' + (2.1 + k * .25) + 's"><circle cx="' + a[0] + '" cy="' + a[1] + '" r="12" fill="var(--paper)" stroke="var(--ink)" stroke-width="2.2"/><circle cx="' + a[0] + '" cy="' + a[1] + '" r="3.4" fill="var(--ink)"/>' +
+        lbl(tx, a[1] + 5, "Officer " + a[2], 'font-weight="600"' + (a[3] < 0 ? ' text-anchor="end"' : "")) + "</g>";
+    }).join("") +
+    // three ledger lights: two headlands and a rock
+    [[770, 566, "A"], [966, 180, "B"], [792, 150, "C"]].map(function (l, k) {
+      return '<g><path class="flare" style="animation-delay:' + (k * .9) + 's" d="M' + l[0] + " " + (l[1] - 4) + 'c-3-11-3-24 0-38 3 14 3 27 0 38Z"/><circle cx="' + l[0] + '" cy="' + l[1] + '" r="3.6" fill="var(--ink)"/>' +
+        lbl(k === 1 ? l[0] - 22 : l[0] + 10, l[1] + 5, "Ledger " + l[2] + " Fl " + (k + 2) + "s", 'font-size="13" font-style="italic" fill="var(--magenta)"' + (k === 1 ? ' text-anchor="end"' : "")) + "</g>";
+    }).join("") +
+    // the leak, and the bearing that runs back to B
+    '<path class="bearing" d="M' + (LEAK[0] - 10) + " " + (LEAK[1] - 11) + " L" + (B[0] + 17) + " " + (B[1] + 17) + '" stroke="var(--magenta)" stroke-width="1.8" stroke-dasharray="600" fill="none"/>' +
+    '<g class="leak"><circle cx="' + LEAK[0] + '" cy="' + LEAK[1] + '" r="14" fill="var(--paper)" stroke="var(--red)" stroke-width="2.2"/><path d="M' + (LEAK[0] - 8) + " " + (LEAK[1] - 8) + "l16 16M" + (LEAK[0] + 8) + " " + (LEAK[1] - 8) + 'l-16 16" stroke="var(--red)" stroke-width="2.2"/>' +
+    lbl(LEAK[0], LEAK[1] + 36, "leaked copy", 'font-weight="600" fill="var(--red)" text-anchor="middle"') + "</g>" +
+    // a screenshot that surfaced too: its bearing stops short of anyone
+    '<g class="leak" style="animation-delay:4.4s"><path d="M914 276 L952 300" stroke="var(--ink-3)" stroke-width="1.6" stroke-dasharray="3 4" fill="none"/>' +
+    '<circle cx="900" cy="266" r="12" fill="var(--paper)" stroke="var(--ink-2)" stroke-width="2"/><path d="M893 259l14 14M907 259l-14 14" stroke="var(--ink-2)" stroke-width="2"/>' +
+    lbl(900, 228, "screenshot", 'font-weight="600" fill="var(--ink-2)" text-anchor="middle"') +
+    lbl(900, 246, "UNATTRIBUTED · no accusation", 'font-size="13" font-style="italic" fill="var(--ink-2)" text-anchor="middle"') + "</g>" +
+    '<g class="found"><circle cx="' + B[0] + '" cy="' + B[1] + '" r="54" fill="var(--magenta)" fill-opacity=".06" stroke="var(--magenta)" stroke-width="1.6" stroke-dasharray="8 5"/>' +
+    lbl(B[0], B[1] - 60, "6σ safety contour", 'font-size="12" font-style="italic" fill="var(--magenta)" text-anchor="middle"') +
+    '<circle cx="' + B[0] + '" cy="' + B[1] + '" r="26" fill="none" stroke="var(--magenta)" stroke-width="2.6"/><rect x="' + (B[0] - 20) + '" y="' + (B[1] + 62) + '" width="196" height="30" fill="var(--magenta)"/><text x="' + (B[0] + 78) + '" y="' + (B[1] + 82) + '" text-anchor="middle" fill="#fff" font-family="Barlow Condensed" font-weight="600" font-size="15" letter-spacing="1.5">TRACED · BEYOND 6σ</text></g>' +
+    lbl(990, 628, "Illustrative passage. Ledger readings are live.", 'text-anchor="end" font-size="12" font-style="italic" fill="var(--ink-3)"') +
+    "</g></svg>";
+  const small = window.matchMedia("(max-width:980px)").matches;
+  const host = small ? $(".storywrap") : $("#art");
+  // keep soundings off every symbol, label and the live strip
+  const avoid = [[B[0], B[1], 80], [J[0], J[1], 40], [LEAK[0], LEAK[1], 50], [900, 245, 70], [862, 350, 30], [560, 330, 30],
+    [590, 560, 1000, 640], [700, 0, 1000, 110], [780, 120, 1000, 230], [640, 440, 780, 470], [860, 335, 990, 365], [440, 310, 600, 355],
+    [680, 285, 900, 340], [880, 490, 1000, 530], [800, 215, 1000, 260]];
+  host.innerHTML = TS.harbour({ soundings: 70, align: "xMaxYMid", compass: { x: 0.575, y: 0.25, r: 0.085 }, avoid: avoid }) + story;
+  if (small) { $(".storywrap").style.cssText = "position:relative;height:380px;overflow:hidden;margin:16px 22px"; $$("svg", host).forEach(function (s) { s.style.cssText = "position:absolute;inset:0;width:100%;height:100%"; }); }
+
+  const faulty = (st) => {
+    const vf = st.verify || {};
+    return [0, 1, 2].some(function (i) { return (vf["node" + i] || {}).ok === false; }) || (vf.divergence && vf.divergence.ok === false);
+  };
+  async function live() {
+    try {
+      let st = await TS.get("/api/status");
+      // a replica read mid-write can look broken for an instant: confirm once
+      if (faulty(st)) { await new Promise(function (r) { setTimeout(r, 1500); }); st = await TS.get("/api/status"); }
+      const lg = st.ledger || {}, vf = st.verify || {};
+      const merged = {};
+      [0, 1, 2].forEach(function (i) {
+        const n = lg["node" + i] || {}, v = vf["node" + i] || {};
+        merged["node" + i] = { online: n.online, note: n.note, chain_ok: v.ok };
+      });
+      $("#lights").innerHTML = TS.lights(merged);
+      const rows = [0, 1, 2].map(function (i) { return (lg["node" + i] || {}).rows; }).filter(function (x) { return typeof x === "number"; });
+      $("#rRows").textContent = rows.length ? Math.max.apply(null, rows) : "—";
+      const oks = [0, 1, 2].map(function (i) { return (vf["node" + i] || {}).ok; });
+      const broken = oks.some(function (x) { return x === false; }) || (vf.divergence && vf.divergence.ok === false);
+      $("#rChain").textContent = broken ? "fault" : "verified";
+      $("#rChain").style.color = broken ? "var(--red)" : "var(--green)";
+      $("#rDocs").textContent = st.documents;
+      $("#rSess").textContent = st.sessions;
+    } catch (e) {
+      $("#rChain").textContent = "offline";
+    }
+  }
+  live();
+  setInterval(live, 8000);
+})();
+</script>
 </body>
 </html>

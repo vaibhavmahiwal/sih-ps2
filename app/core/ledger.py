@@ -323,6 +323,21 @@ class LedgerNetwork:
             return n.ping()
         return True
 
+    @property
+    def primary(self):
+        """Reference replica for reads: the first node that is up and answers.
+        Reads were hard-wired to node0, so killing node0 turned every trace,
+        checkpoint and export into a 500 while quorum still held."""
+        for n in self.nodes:
+            if not self._up(n):
+                continue
+            try:
+                n.rows
+                return n
+            except NodeUnreachable:
+                continue
+        return self.nodes[0]
+
     def kill_node(self, node: int) -> dict:
         """SIGKILL a spawned node process — the live-failure demo. The other
         two keep quorum; the victim's disk store survives for restart+heal."""
@@ -330,7 +345,7 @@ class LedgerNetwork:
         if p is None:
             return {"ok": False,
                     "why": f"node{node} is not a spawned process here"}
-        p.send_signal(signal.SIGKILL)
+        p.kill()  # SIGKILL on POSIX, TerminateProcess on Windows
         try:
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -428,10 +443,10 @@ class LedgerNetwork:
     def checkpoint(self) -> dict:
         up = [n for n in self.nodes if self._up(n)]
         up_to = min([len(n.rows) for n in up], default=0) \
-            or len(self.nodes[0].rows)
+            or len(self.primary.rows)
         # up_to is a ROW COUNT; coverage check uses row counts, not seq numbers
         # (seq is monotonic but may skip after restarts — never equate the two).
-        root = self.nodes[0].merkle_root(up_to)
+        root = self.primary.merkle_root(up_to)
         cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
         for n in self.nodes:
             if n.online:
@@ -452,7 +467,7 @@ class LedgerNetwork:
         if up_to == 0:
             return {"ok": False, "why": "no rows to cover"}
         try:
-            root = self.nodes[0].merkle_root(up_to)
+            root = self.primary.merkle_root(up_to)
         except NodeUnreachable:
             root = online[0].merkle_root(up_to)
         cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
@@ -467,7 +482,7 @@ class LedgerNetwork:
         row count since seq is monotonic-increasing with rows."""
         best = None
         try:
-            cps0 = self.nodes[0].checkpoints
+            cps0 = self.primary.checkpoints
         except NodeUnreachable:
             cps0 = []
             for n in self.nodes[1:]:
@@ -491,9 +506,8 @@ class LedgerNetwork:
         # does it cover this attestation? attestation with seq S lives at row
         # index ~ (position in chain); use row-count heuristic: covered if the
         # checkpoint was taken after the row exists.
-        n_rows = len(self.nodes[0].rows)
         # find row index of seq
-        idx = next((i for i, r in enumerate(self.nodes[0].rows)
+        idx = next((i for i, r in enumerate(self.primary.rows)
                     if r.get("seq") == seq), None)
         if idx is not None and best["up_to_seq"] > idx:
             return best
@@ -537,12 +551,13 @@ class LedgerNetwork:
                             "why": f"checkpoint up_to={cp.get('up_to_seq')} sigs {ok}/2 → REJECTED"}
                         break
         # cross-node equality (unreachable replicas are skipped, not compared)
+        ref = self.primary
         try:
-            h0 = [r["h"] for r in self.nodes[0].rows]
+            h0 = [r["h"] for r in ref.rows]
         except NodeUnreachable:
             h0 = None
-        for n in self.nodes[1:]:
-            if not n.online:
+        for n in self.nodes:
+            if n is ref or not n.online:
                 continue
             try:
                 hn = [r["h"] for r in n.rows]
@@ -552,7 +567,7 @@ class LedgerNetwork:
                                             "restart it, then heal"}
                 continue
             if h0 is not None and hn != h0:
-                out["divergence"] = {"ok": False, "why": f"node{n.node_id} diverges from node0"}
+                out["divergence"] = {"ok": False, "why": f"node{n.node_id} diverges from node{ref.node_id}"}
         return out
 
     # -- attack lab ---------------------------------------------------------
@@ -746,7 +761,7 @@ class LedgerNetwork:
             per[f"node{n.node_id}"] = entry
         online_n = sum(1 for n in self.nodes if self._up(n))
         try:
-            cps = self.nodes[0].checkpoints
+            cps = self.primary.checkpoints
         except NodeUnreachable:
             cps = []
         cp_ok = True
@@ -794,12 +809,13 @@ class LedgerNetwork:
         """Item 19 — externalized checkpoint file: sequence, merkle root,
         previous checkpoint hash, timestamp, authority signatures. An external
         verifier checks ledger DB + this file without trusting the DB alone."""
-        up_to = min(len(n.rows) for n in self.nodes if n.online) or len(self.nodes[0].rows)
-        root = self.nodes[0].merkle_root(up_to)
+        ref = self.primary
+        up_to = min(len(n.rows) for n in self.nodes if self._up(n)) or len(ref.rows)
+        root = ref.merkle_root(up_to)
         cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
         prev_h = "00" * 32
-        if self.nodes[0].checkpoints:
-            last = self.nodes[0].checkpoints[-1]
+        if ref.checkpoints:
+            last = ref.checkpoints[-1]
             prev_h = hashlib.sha3_256(
                 (str(last.get('up_to_seq')) + last.get('root')).encode()).hexdigest()
         export = {
@@ -809,7 +825,7 @@ class LedgerNetwork:
             "previous_checkpoint_hash": prev_h,
             "timestamp": time.time(),
             "authority_signatures": cp["sigs"],
-            "chain_length": len(self.nodes[0].rows),
+            "chain_length": len(ref.rows),
         }
         import os as _os
         out_dir = _os.path.join(_os.path.dirname(self.dirpath), "checkpoints")

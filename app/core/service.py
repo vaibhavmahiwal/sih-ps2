@@ -586,7 +586,11 @@ class TraceSealSystem:
         # checkpoint coverage (improvement #2): seal a fresh 2-of-3 checkpoint
         # if the newest attestation predates coverage, so a live trace always
         # demonstrates signed Merkle inclusion.
-        att_row = next((r for r in self.ledger.nodes[0].rows if r["type"] == "attest"), None)
+        # NEWEST attestation: a checkpoint covering it covers every earlier
+        # one (the first row was checked before, so the second trace of a
+        # demo came back VERIFICATION_FAILED "no checkpoint coverage").
+        att_row = next((r for r in reversed(self.ledger.primary.rows)
+                        if r["type"] == "attest"), None)
         if att_row is not None:
             att_seq = att_row["seq"]
             cp_before = self.ledger.latest_checkpoint_covering(att_seq)
@@ -601,7 +605,7 @@ class TraceSealSystem:
             for s in self.sessions.get((best["doc_id"], rid), []):
                 if s["session_id"].startswith(best["best"]["session"]):
                     sid = s
-            rows = [r for r in self.ledger.nodes[0].rows if r["type"] == "attest" and
+            rows = [r for r in self.ledger.primary.rows if r["type"] == "attest" and
                     json.loads(r["payload"]).get("rid") == rid]
             sig_ok = False
             ev = None
@@ -614,7 +618,7 @@ class TraceSealSystem:
                         sig_ok = ML_DSA_65.verify(pk, unb64(ev["payload"]), unb64(ev["sig"]))
                     except Exception:
                         sig_ok = False
-            chain = self.ledger.nodes[0].verify()
+            chain = self.ledger.primary.verify()
             # DEK-seal recovery, escrow-gated (improvement #1c)
             dek_recovery = "n/a"
             if rid in recovery_ready and self.dek_seals.get(best["doc_id"]):
@@ -640,7 +644,7 @@ class TraceSealSystem:
             # station receipt: 2-of-3 co-sign over trusted time (payload v2)
             receipt_ok, receipt_why = False, "no receipt"
             if sid:
-                rrows = [json.loads(r["payload"]) for r in self.ledger.nodes[0].rows
+                rrows = [json.loads(r["payload"]) for r in self.ledger.primary.rows
                          if r["type"] == "station_receipt" and
                          json.loads(r["payload"]).get("session_id") == sid["session_id"]]
                 if rrows:
@@ -651,12 +655,13 @@ class TraceSealSystem:
                             doc_h, bytes.fromhex(sid["session_id"]),
                             bytes.fromhex(sid["pn_commit"]),
                             int(rr["appended_at_ref"] * 1000), rr["seq"])
-                        ok = 0
+                        signers = set()
                         for s in rr.get("sigs", []):
                             pk_a = self.authority.pks.get(s["id"])
-                            if pk_a is not None and ML_DSA_65.verify(
-                                    pk_a, binds, unb64(s["sig"])):
-                                ok += 1
+                            if s["id"] not in signers and pk_a is not None and \
+                                    ML_DSA_65.verify(pk_a, binds, unb64(s["sig"])):
+                                signers.add(s["id"])
+                        ok = len(signers)
                         receipt_ok = ok >= 2
                         receipt_why = f"{ok}/2 station sigs valid"
                     except Exception as e:

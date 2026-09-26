@@ -204,7 +204,7 @@ class CaseManager:
             "trace": c.get("trace"),
             "proof": c.get("proof"),
             "timeline": c["timeline"],
-            "chain_summary": self.ledger.nodes[0].verify(),
+            "chain_summary": self.ledger.primary.verify(),
         }
         return bundle
 

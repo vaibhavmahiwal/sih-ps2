@@ -1,0 +1,264 @@
+/* TraceSeal — chart system. Shared by landing, officer and authority apps.
+   Air-gapped: every font is vendored under /static/fonts. */
+
+@font-face{font-family:"Barlow";font-weight:400;font-style:normal;font-display:swap;src:url(/static/fonts/barlow-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:400;font-style:italic;font-display:swap;src:url(/static/fonts/barlow-latin-400-italic.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:500;font-style:normal;font-display:swap;src:url(/static/fonts/barlow-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:500;font-style:italic;font-display:swap;src:url(/static/fonts/barlow-latin-500-italic.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:600;font-style:normal;font-display:swap;src:url(/static/fonts/barlow-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:700;font-style:normal;font-display:swap;src:url(/static/fonts/barlow-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:500;font-style:normal;font-display:swap;src:url(/static/fonts/barlow-condensed-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:500;font-style:italic;font-display:swap;src:url(/static/fonts/barlow-condensed-latin-500-italic.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:600;font-style:normal;font-display:swap;src:url(/static/fonts/barlow-condensed-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:600;font-style:italic;font-display:swap;src:url(/static/fonts/barlow-condensed-latin-600-italic.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-style:normal;font-display:swap;src:url(/static/fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:400;font-style:normal;font-display:swap;src:url(/static/fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:600;font-style:normal;font-display:swap;src:url(/static/fonts/jetbrains-mono-latin-600-normal.woff2) format("woff2")}
+
+:root{
+  /* water, land, ink — an Admiralty chart read under projector light */
+  --paper:#FBFCFA;        /* deep water */
+  --paper-2:#F0F4F4;      /* second neutral: rails, table heads */
+  --shoal:#DCEBF4;        /* 0-5 m tint */
+  --shoal-2:#BCD7E9;      /* 0-2 m tint */
+  --land:#F0E2AC;         /* land buff */
+  --land-2:#E2CE85;
+  --ink:#101820;
+  --ink-2:#34414F;
+  --ink-3:#5A6775;
+  --rule:#CBD5DD;
+  --rule-2:#93A1AD;
+  --magenta:#A3106C;      /* chart magenta: lights, cautions, the route */
+  --magenta-2:#C8378D;
+  --magenta-wash:#F8E4F0;
+  --green:#0A774A;        /* starboard: verified, safe water */
+  --green-wash:#DDF1E6;
+  --red:#BE2539;          /* port: failure, danger */
+  --red-wash:#FBE4E7;
+  --amber:#8F5500;
+  --amber-wash:#FBEFD5;
+  --navy:#0C2340;
+
+  --f-ui:"Barlow",system-ui,sans-serif;
+  --f-title:"Barlow Condensed","Barlow",system-ui,sans-serif;
+  --f-data:"JetBrains Mono",ui-monospace,monospace;
+
+  --r:3px;                 /* charts are drawn, not pillowed */
+  --shadow:0 1px 2px rgba(16,24,32,.06),0 6px 18px -8px rgba(16,24,32,.18);
+  --shadow-lift:0 2px 4px rgba(16,24,32,.08),0 18px 40px -16px rgba(16,24,32,.28);
+  --ease:cubic-bezier(.16,1,.3,1);
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--paper);color:var(--ink);font:400 16px/1.5 var(--f-ui);
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;min-height:100vh}
+::selection{background:var(--magenta);color:#fff}
+:focus-visible{outline:2px solid var(--magenta);outline-offset:2px}
+*{scrollbar-width:thin;scrollbar-color:var(--rule-2) transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--rule-2);border-radius:8px;border:3px solid var(--paper)}
+a{color:var(--magenta);text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+input,select,textarea,button{font:inherit;color:inherit}
+input::placeholder{color:var(--ink-3);opacity:1}
+[hidden]{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.data{font-family:var(--f-data);font-size:.86em;letter-spacing:-.01em}
+.muted{color:var(--ink-3)}
+.sounding{font-style:italic;font-weight:500}
+
+/* ---------------------------------------------------------------- icons */
+.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round;vertical-align:-.2em}
+.i.lg{width:22px;height:22px}
+
+/* ---------------------------------------------------------------- neatline
+   The graduated border every chart carries: outer rule, alternating
+   latitude/longitude band, inner rule. */
+.neat{position:relative;background:var(--paper)}
+.neat::before,.neat::after{content:"";position:absolute;pointer-events:none}
+.neat::before{inset:0;border:1.5px solid var(--ink);
+  background:
+    repeating-linear-gradient(90deg,var(--ink) 0 40px,transparent 40px 80px) top/100% 6px no-repeat,
+    repeating-linear-gradient(90deg,transparent 0 40px,var(--ink) 40px 80px) bottom/100% 6px no-repeat,
+    repeating-linear-gradient(180deg,var(--ink) 0 40px,transparent 40px 80px) left/6px 100% no-repeat,
+    repeating-linear-gradient(180deg,transparent 0 40px,var(--ink) 40px 80px) right/6px 100% no-repeat}
+.neat::after{inset:6px;border:1px solid var(--ink)}
+.neat.fine::before{background:
+    repeating-linear-gradient(90deg,var(--ink) 0 20px,transparent 20px 40px) top/100% 4px no-repeat,
+    repeating-linear-gradient(90deg,transparent 0 20px,var(--ink) 20px 40px) bottom/100% 4px no-repeat,
+    repeating-linear-gradient(180deg,var(--ink) 0 20px,transparent 20px 40px) left/4px 100% no-repeat,
+    repeating-linear-gradient(180deg,transparent 0 20px,var(--ink) 20px 40px) right/4px 100% no-repeat}
+.neat.fine::after{inset:4px}
+
+/* ---------------------------------------------------------------- title block */
+.cartouche{border:1.5px solid var(--ink);padding:14px 18px;background:var(--paper);text-align:center}
+.cartouche .t{font:700 clamp(28px,3.4vw,44px)/1 var(--f-title);letter-spacing:.14em;text-transform:uppercase}
+.cartouche .s{font:500 13px/1.35 var(--f-title);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-2);margin-top:8px}
+.cartouche hr{border:0;border-top:1px solid var(--ink);margin:10px -18px}
+.cartouche .n{font:italic 400 13px/1.4 var(--f-ui);color:var(--ink-2)}
+
+.mark{display:inline-grid;place-items:center;color:var(--ink)}
+.mark svg{display:block}
+
+/* ---------------------------------------------------------------- type */
+h1,h2,h3{font-family:var(--f-title);font-weight:600;letter-spacing:.01em;line-height:1.1;text-wrap:balance}
+h1{font-size:34px}
+h2{font-size:24px}
+h3{font-size:18px;font-weight:600}
+.lede{font-size:18px;line-height:1.5;color:var(--ink-2);max-width:62ch}
+p{max-width:70ch}
+
+/* ---------------------------------------------------------------- controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;
+  padding:0 16px;border-radius:var(--r);border:1.5px solid var(--ink);background:var(--paper);
+  color:var(--ink);font:600 15px/1 var(--f-ui);cursor:pointer;text-decoration:none;
+  transition:background .15s var(--ease),color .15s var(--ease),border-color .15s var(--ease),transform .15s var(--ease)}
+.btn:hover{background:var(--ink);color:var(--paper)}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:var(--magenta);border-color:var(--magenta);color:#fff}
+.btn.primary:hover{background:#860A58;border-color:#860A58}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--ink-2)}
+.btn.ghost:hover{background:var(--paper-2);color:var(--ink)}
+.btn.danger{border-color:var(--red);color:var(--red)}
+.btn.danger:hover{background:var(--red);color:#fff}
+.btn.sm{min-height:32px;padding:0 11px;font-size:14px}
+.btn.lg{min-height:52px;padding:0 22px;font-size:17px}
+.btn[disabled],.btn[aria-busy="true"]{opacity:.5;cursor:not-allowed;pointer-events:none}
+.btn[aria-busy="true"]::after{content:"";width:14px;height:14px;border-radius:50%;
+  border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.field{display:flex;flex-direction:column;gap:6px}
+.field>span{font:600 13px/1 var(--f-ui);letter-spacing:.04em;color:var(--ink-2);text-transform:uppercase}
+.input,select.input{height:42px;padding:0 12px;border:1.5px solid var(--rule-2);border-radius:var(--r);
+  background:#fff;color:var(--ink);width:100%;transition:border-color .15s,box-shadow .15s}
+.input:hover{border-color:var(--ink-3)}
+.input:focus{outline:none;border-color:var(--magenta);box-shadow:0 0 0 3px var(--magenta-wash)}
+.input[aria-invalid="true"]{border-color:var(--red);box-shadow:0 0 0 3px var(--red-wash)}
+.input.data{font-size:14px}
+.row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.row>.field{flex:1;min-width:140px}
+
+.err{color:var(--red);font-size:14px;display:flex;gap:8px;align-items:flex-start}
+.err:empty{display:none}
+
+/* status pills: chart notation, not candy */
+.pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:12px;
+  font:600 12px/1 var(--f-ui);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;
+  border:1px solid currentColor}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--green);background:var(--green-wash)}
+.pill.warn{color:var(--amber);background:var(--amber-wash)}
+.pill.bad{color:var(--red);background:var(--red-wash)}
+.pill.info{color:var(--magenta);background:var(--magenta-wash)}
+.pill.idle{color:var(--ink-3);background:var(--paper-2)}
+
+/* ---------------------------------------------------------------- panels */
+.panel{background:#fff;border:1px solid var(--rule);border-radius:var(--r);box-shadow:var(--shadow)}
+.panel-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--rule)}
+.panel-b{padding:18px}
+
+table.t{width:100%;border-collapse:collapse;font-size:15px}
+table.t th{text-align:left;font:600 12px/1 var(--f-ui);letter-spacing:.08em;text-transform:uppercase;
+  color:var(--ink-3);padding:12px 14px;background:var(--paper-2);border-bottom:1px solid var(--rule)}
+table.t td{padding:12px 14px;border-bottom:1px solid var(--rule);vertical-align:middle}
+table.t tr:last-child td{border-bottom:0}
+table.t tbody tr{transition:background .12s}
+table.t tbody tr:hover{background:#F7FAFB}
+
+.empty{display:grid;place-items:center;text-align:center;gap:10px;padding:48px 24px;color:var(--ink-3)}
+.empty h3{color:var(--ink)}
+.empty p{max-width:44ch;margin:0 auto}
+
+/* ---------------------------------------------------------------- lights
+   Ledger nodes drawn as chart lights: a position dot with a magenta flare.
+   The flare flashes to the node's live state. */
+.light{display:inline-flex;align-items:center;gap:8px}
+.light svg{overflow:visible}
+.light .flare{fill:var(--magenta);transform-origin:6px 22px}
+.light .dot{fill:var(--ink)}
+.light.on .flare{animation:flash 3s var(--ease) infinite}
+.light.on:nth-child(2) .flare{animation-delay:.9s}
+.light.on:nth-child(3) .flare{animation-delay:1.8s}
+.light.off .flare{fill:none;stroke:var(--rule-2);stroke-width:1.2;stroke-dasharray:2 2}
+.light.bad .flare{fill:var(--red)}
+.light .lbl{font:500 13px/1.1 var(--f-ui)}
+.light .lbl b{display:block;font:600 12px/1 var(--f-title);letter-spacing:.14em;text-transform:uppercase}
+.light .lbl i{color:var(--ink-3);font-size:12px}
+.sounding,.figs b,.cluster b,.live .readout b{font-style:italic!important}
+@keyframes flash{0%,62%,100%{opacity:.28;transform:scale(.92)}8%{opacity:1;transform:scale(1.06)}20%{opacity:.5}}
+
+/* ---------------------------------------------------------------- passage
+   A process drawn as a plotted track: waypoints on a magenta route. */
+.passage{position:relative;display:grid;grid-template-columns:repeat(var(--legs,5),1fr);gap:0;padding-top:4px}
+.passage .wp{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:0 6px}
+.passage .wp::before{content:"";position:absolute;top:13px;left:-50%;right:50%;height:0;
+  border-top:2px dashed var(--rule-2);z-index:0}
+.passage .wp:first-child::before{display:none}
+.passage .wp .pt{position:relative;z-index:1;width:28px;height:28px;border-radius:50%;background:var(--paper);
+  border:2px solid var(--rule-2);display:grid;place-items:center;color:var(--ink-3);transition:all .25s var(--ease)}
+.passage .wp .pt .i{width:14px;height:14px}
+.passage .wp .nm{font:600 14px/1.2 var(--f-ui);color:var(--ink-3)}
+.passage .wp .sub{font:italic 400 13px/1.3 var(--f-ui);color:var(--ink-3);min-height:1.3em}
+.passage .wp.run .pt{border-color:var(--magenta);color:var(--magenta);box-shadow:0 0 0 5px var(--magenta-wash);animation:beacon 1.2s ease-in-out infinite}
+.passage .wp.run .nm{color:var(--ink)}
+.passage .wp.done .pt{background:var(--magenta);border-color:var(--magenta);color:#fff}
+.passage .wp.done .nm{color:var(--ink)}
+.passage .wp.done::before,.passage .wp.run::before{border-top:2px solid var(--magenta)}
+.passage .wp.fail .pt{background:var(--red);border-color:var(--red);color:#fff}
+.passage .wp.fail .nm{color:var(--red)}
+@keyframes beacon{50%{box-shadow:0 0 0 9px rgba(163,16,108,.08)}}
+
+/* ---------------------------------------------------------------- caution */
+.caution{border:1.5px solid var(--magenta);border-radius:var(--r);padding:18px 20px;background:#fff}
+.caution>h3{color:var(--magenta);font:700 15px/1 var(--f-title);letter-spacing:.24em;text-transform:uppercase;margin-bottom:10px}
+.caution ul{list-style:none;display:grid;gap:8px}
+.caution li{padding-left:18px;position:relative;color:var(--ink-2);font-size:15px}
+.caution li::before{content:"";position:absolute;left:2px;top:.62em;width:7px;height:7px;border:1.5px solid var(--magenta);transform:rotate(45deg)}
+
+/* ---------------------------------------------------------------- toast */
+.toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:min(420px,calc(100vw - 32px))}
+.toast{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;background:var(--ink);color:#fff;
+  border-radius:var(--r);box-shadow:var(--shadow-lift);font-size:14px;animation:tin .3s var(--ease)}
+.toast.bad{background:var(--red)}
+.toast.ok .i{color:#7BE3B0}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+
+/* ---------------------------------------------------------------- app shell (signed-in) */
+.topbar{display:flex;align-items:center;gap:16px;height:60px;padding:0 20px;border-bottom:1.5px solid var(--ink);background:var(--paper)}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)}
+.brand b{font:700 20px/1 var(--f-title);letter-spacing:.16em}
+.brand>span:last-child{font:500 13px/1 var(--f-title);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);padding-left:10px;border-left:1px solid var(--rule-2)}
+.topbar .spacer{flex:1}
+.who{display:flex;align-items:center;gap:10px;font-size:14px}
+.who .av{width:34px;height:34px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font:600 13px/1 var(--f-title);letter-spacing:.06em}
+.who b{display:block;font-weight:600;line-height:1.1}
+.who small{color:var(--ink-3)}
+
+/* sign-in split */
+.gate{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(360px,.85fr);min-height:100vh}
+.gate .plate{margin:16px;display:flex;flex-direction:column;padding:34px;overflow:hidden}
+.gate .plate svg.chartart{position:absolute;inset:6px;width:calc(100% - 12px);height:calc(100% - 12px)}
+.gate .plate .cartouche{position:relative;z-index:1;align-self:flex-start;max-width:420px}
+.gate .form{display:flex;flex-direction:column;justify-content:center;padding:48px clamp(24px,5vw,72px);gap:22px}
+.gate .form h1{font-size:40px}
+.gate form{display:grid;gap:16px;max-width:400px}
+.gate .hint{font-size:14px;color:var(--ink-3);max-width:44ch}
+.gate .demo{font-size:14px;color:var(--ink-2);border-top:1px solid var(--rule);padding-top:14px;max-width:400px}
+
+@media (max-width:860px){
+  .topbar{gap:10px;padding:0 12px}
+  .who>span:last-child{display:none}
+  .topbar{min-width:0;overflow:hidden}
+  .gate{grid-template-columns:1fr}
+  .brand>span:last-child{display:none}
+  .gate .plate{min-height:280px;margin:12px 12px 0}
+  .gate .form{padding:28px 20px 40px}
+}
+@media (max-width:520px){.topbar .brand b{display:none}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}

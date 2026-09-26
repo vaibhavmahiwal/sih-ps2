@@ -4,6 +4,8 @@ Each node is a node_server.py subprocess over loopback RPC. The test:
 append → verify → SIGKILL node1 → append still ACKed (2/3 quorum) →
 unreachable reported honestly → restart + heal → all 3 verify OK.
 """
+import os
+
 import pytest
 
 from app.core.crypto import Authority
@@ -17,7 +19,7 @@ def dnet(tmp_path):
     import os
     net = LedgerNetwork(Authority(), os.path.join(str(tmp_path), "ledger"),
                         distributed={"ports": PORTS, "spawn": True,
-                                     "root": "/Users/saarthaknigam/sih26237-2.0"})
+                                     "root": os.path.dirname(os.path.dirname(os.path.abspath(__file__)))})
     yield net
     net.close()
 

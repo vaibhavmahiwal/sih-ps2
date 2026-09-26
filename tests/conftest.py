@@ -4,11 +4,13 @@ Every test runs against a fresh temp directory — never the live storage.
 Module-level file paths are monkeypatched per-test; TraceSealSystem takes
 an explicit root; TraceSealCore's hardcoded constructor is substituted.
 """
+import os
 import sys
 
 import pytest
 
-sys.path.insert(0, "/Users/saarthaknigam/sih26237-2.0")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 
 @pytest.fixture
@@ -60,6 +62,6 @@ def core_tmp(tmp_path, iso, monkeypatch):
 @pytest.fixture
 def demo_pdf():
     import sys
-    sys.path.insert(0, "/Users/saarthaknigam/sih26237-2.0/demo")
+    sys.path.insert(0, os.path.join(ROOT, "demo"))
     from run_demo import fitz_make_pdf
     return fitz_make_pdf()

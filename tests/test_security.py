@@ -12,7 +12,7 @@ import json
 import os
 import re
 
-ROOT = "/Users/saarthaknigam/sih26237-2.0"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = open(os.path.join(ROOT, "app/server.py")).read()
 
 

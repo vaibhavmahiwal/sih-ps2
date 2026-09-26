@@ -108,13 +108,15 @@ def _gf_inv(a: int) -> int:
 def shamir_split(secret: bytes, threshold: int = 2, n: int = 3) -> list:
     """Split `secret` into n shares; any `threshold` reconstruct.
     Each byte is split into two 4-bit nibbles (+1 -> 1..17), well inside GF(251),
-    so EVERY secret byte value round-trips exactly (a raw byte can hit 250+)."""
-    coeffs = [secrets.randbelow(_P) for _ in range(threshold - 1)]
+    so EVERY secret byte value round-trips exactly (a raw byte can hit 250+).
+    Every nibble gets its OWN random polynomial: with one coefficient shared
+    across the secret, a single share leaks it (251 guesses, checked against
+    the 1..17 range of every nibble) and with it the whole secret."""
     shares = [bytearray() for _ in range(n)]
     for byte in secret:
         for v in (byte >> 4, byte & 0x0F):
             v += 1  # 1..17
-            poly = [v] + coeffs
+            poly = [v] + [secrets.randbelow(_P) for _ in range(threshold - 1)]
             for j in range(1, n + 1):
                 y = 0
                 for k, c in enumerate(poly):
@@ -279,7 +281,8 @@ class Authority:
     def verify_checkpoint_with(self, cp: dict) -> int:
         import base64
         binds = bytes.fromhex(cp["root"]) + struct.pack("<Q", cp["up_to_seq"])
-        ok = 0
+        # count DISTINCT authorities: one stolen key submitted twice scores 1.
+        signers = set()
         for s in cp["sigs"]:
             sig = s["sig"]
             if isinstance(sig, str):
@@ -287,9 +290,11 @@ class Authority:
                     sig = base64.b64decode(sig)
                 except Exception:
                     continue
-            if s["id"] in self.pks and ML_DSA_65.verify(self.pks[s["id"]], binds, sig):
-                ok += 1
-        return ok
+            if s["id"] in signers or s["id"] not in self.pks:
+                continue
+            if ML_DSA_65.verify(self.pks[s["id"]], binds, sig):
+                signers.add(s["id"])
+        return len(signers)
 
     def forge_checkpoint_single_key(self, root_hash: bytes, up_to_seq: int, stolen_idx: int = 0) -> dict:
         """Attack sim: one stolen key + one rogue (unregistered) key."""

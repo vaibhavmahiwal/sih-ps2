@@ -3,210 +3,704 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>TraceSeal — Forensic Authority</title>
+<title>TraceSeal Authority</title>
+<link rel="icon" href="data:,"/>
+<link rel="stylesheet" href="/static/ts/chart.css"/>
 <style>
-  :root{--bg:#0a0f1c;--panel:#121a2e;--panel2:#17203a;--line:#22304f;
-        --ink:#e8eefc;--mut:#8fa3c8;--dim:#5c6f94;--cyan:#3fd0ff;
-        --green:#2fe6a0;--red:#ff5d7a;--amber:#ffc24b}
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
-       color:var(--ink);font:14px/1.5 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
-  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
-  header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
-    background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
-  header h1{font-size:15px;letter-spacing:.16em} header h1 b{color:var(--cyan)}
-  header .sub{color:var(--dim);font-size:10.5px}
-  nav.tabs{display:flex;gap:8px;padding:12px 22px;flex-wrap:wrap;max-width:1100px;margin:0 auto}
-  nav.tabs button{flex:1;min-width:140px}
-  main{max-width:1100px;margin:0 auto;padding:6px 22px 60px}
-  .panel{display:none} .panel.active{display:block}
-  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
-    border-radius:14px;padding:14px;margin-bottom:14px}
-  .card h2{font-size:11px;letter-spacing:.18em;color:var(--mut);text-transform:uppercase;margin-bottom:10px}
-  button{background:#16223f;color:var(--ink);border:1px solid #2c3e6b;border-radius:9px;
-    padding:8px 12px;font:inherit;font-size:12px;cursor:pointer}
-  button:hover{border-color:var(--cyan);color:var(--cyan)}
-  button.primary{background:linear-gradient(135deg,#0e4d66,#0a3450);border-color:#16657f}
-  button.danger{background:#3a1220;border-color:#7c2740}
-  input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
-    padding:8px 10px;font:inherit;font-size:12px;width:100%}
-  .row{display:flex;gap:8px;margin-top:8px} .row>*{flex:1}
-  .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:var(--mut)}
-  .kv b{color:var(--ink);font-weight:500}
-  table{width:100%;border-collapse:collapse;font-size:11px}
-  th{color:var(--dim);text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
-  td{padding:4px 6px;border-bottom:1px dashed #1a2742;color:var(--mut)}
-  td b{color:var(--ink);font-weight:500}
-  .hint{color:var(--dim);font-size:11px;margin-top:8px}
-  .log{background:#080d1a;border:1px solid var(--line);border-radius:10px;padding:10px;
-    min-height:80px;max-height:240px;overflow:auto;font-size:11px;color:#9fb4da}
-  .verdict{border-radius:12px;padding:14px;text-align:center;margin:10px 0;border:1px solid #1f6f52}
-  .verdict .big{font-size:20px;font-weight:700}
-  a{color:var(--cyan)}
+  .app{display:grid;grid-template-rows:60px 1fr;height:100vh}
+  .body{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:0}
+  .rail{border-right:1.5px solid var(--ink);background:var(--paper-2);display:flex;flex-direction:column;padding:14px 10px;gap:2px}
+  .rail button{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;border:0;border-radius:var(--r);background:transparent;
+    font:600 15px/1 var(--f-ui);color:var(--ink-2);cursor:pointer;text-align:left}
+  .rail button:hover{background:#E4EAEC;color:var(--ink)}
+  .rail button[aria-current="page"]{background:var(--ink);color:#fff}
+  .rail button .n{margin-left:auto;font:600 12px/1 var(--f-ui);padding:3px 7px;border-radius:9px;background:var(--paper);color:var(--ink)}
+  .rail .sp{flex:1}
+  .rail a{display:flex;align-items:center;gap:10px;padding:8px 12px;color:var(--ink-3);text-decoration:none;font-size:14px}
+  .rail a:hover{color:var(--magenta)}
+  .toplights{display:flex;gap:14px;padding:6px 14px;border:1px solid var(--rule);border-radius:var(--r);background:#fff}
+  .toplights .light .lbl i{display:none}
+  .toplights .wstate{font:600 12px/1 var(--f-title);letter-spacing:.14em;text-transform:uppercase;align-self:center;padding-left:12px;border-left:1px solid var(--rule)}
+
+  .work{overflow:auto;min-height:0}
+  .work-in{padding:30px clamp(20px,3vw,40px) 64px;display:grid;gap:22px;max-width:1320px}
+  .vh{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .vh h1{font-size:34px}
+  .vh p{color:var(--ink-3);margin-top:4px}
+
+  /* officers */
+  .vbar{width:110px;height:5px;border-radius:3px;background:var(--paper-2);overflow:hidden}
+  .vbar i{display:block;height:100%}
+  .rowx td:last-child{text-align:right;white-space:nowrap}
+  .inline{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+  .inline .input{height:32px;width:190px}
+  .keys{display:inline-flex;gap:6px;align-items:center;font-size:14px}
+
+  /* investigations */
+  .inv{display:grid;grid-template-columns:320px minmax(0,1fr);gap:28px;align-items:start}
+  .cases{display:grid;gap:12px}
+  .caselist{display:grid;gap:2px;max-height:calc(100vh - 330px);overflow:auto}
+  .case{display:grid;gap:4px;text-align:left;padding:12px 14px;border:1px solid transparent;border-radius:var(--r);background:transparent;cursor:pointer;width:100%}
+  .case:hover{background:var(--paper-2)}
+  .case[aria-current="true"]{background:var(--magenta-wash);border-color:#E8BCD6}
+  .case .top{display:flex;justify-content:space-between;gap:8px;align-items:center}
+  .case .id{font:600 13px/1 var(--f-data)}
+  .case .rs{font-size:14px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .legs{display:grid;gap:0;position:relative}
+  .leg{display:grid;grid-template-columns:44px minmax(0,1fr);gap:16px;position:relative;padding-bottom:26px}
+  .leg::before{content:"";position:absolute;left:21px;top:44px;bottom:0;border-left:2px dashed var(--rule-2)}
+  .leg:last-child::before{display:none}
+  .leg.done::before{border-left:2px solid var(--magenta)}
+  .leg .pt{width:44px;height:44px;border-radius:50%;border:2px solid var(--rule-2);background:var(--paper);display:grid;place-items:center;color:var(--ink-3);position:relative;z-index:1}
+  .leg.done .pt{background:var(--magenta);border-color:var(--magenta);color:#fff}
+  .leg.now .pt{border-color:var(--magenta);color:var(--magenta);box-shadow:0 0 0 6px var(--magenta-wash)}
+  .leg .card{padding:6px 0 0;display:grid;gap:14px;min-width:0}
+  .leg.later .card{opacity:.72}
+  .leg .card>header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1.5px solid var(--ink)}
+  .leg .card>header h3{font-size:20px}
+  .evi{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:4px 0 12px;border-bottom:1px solid var(--rule)}
+  .evi .data{color:var(--ink-3)}
+  .tabs2{display:flex;gap:4px;border-bottom:1px solid var(--rule)}
+  .tabs2 button{border:0;background:none;padding:8px 12px;font-weight:600;font-size:14px;color:var(--ink-3);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tabs2 button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--magenta)}
+  .seals{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .sealslot{border-top:3px dashed var(--rule-2);padding:14px 0 0;display:grid;gap:10px;align-content:start}
+  .sealslot.ok{border-top:3px solid var(--green)}
+  .sealslot .h{display:flex;align-items:center;gap:10px}
+  .sealslot .stamp{width:40px;height:40px;border-radius:50%;border:2px solid currentColor;display:grid;place-items:center;flex:none;color:var(--ink-3)}
+  .sealslot.ok .stamp{color:var(--green);background:#fff}
+  .sealslot b{display:block}
+  .sealslot small{color:var(--ink-3)}
+  .scan{position:relative;height:150px;border:1px solid var(--shoal-2);background:var(--shoal);overflow:hidden;display:grid;place-items:center;color:var(--ink-2);font-style:italic}
+  .scan::after{content:"";position:absolute;top:0;bottom:0;width:30%;left:-30%;background:linear-gradient(90deg,transparent,rgba(163,16,108,.18),transparent);animation:sweep 1.6s linear infinite}
+  @keyframes sweep{to{left:100%}}
+  .soundplot{width:100%;height:auto;display:block;background:#fff;border:1px solid var(--rule)}
+  .soundplot .ring{animation:ring 1.8s var(--ease) 1}
+  @keyframes ring{from{stroke-width:8;opacity:0}}
+
+  .verdict{display:grid;grid-template-columns:auto 1fr;gap:18px 22px;align-items:center;padding:26px 28px}
+  .verdict>*{position:relative;z-index:1}
+  .verdict .tag{font:700 30px/1 var(--f-title);letter-spacing:.12em;text-transform:uppercase;padding:12px 16px;border:2px solid currentColor}
+  .verdict.att .tag{color:#fff;background:var(--magenta);border-color:var(--magenta)}
+  .verdict.un .tag{color:var(--ink-2)}
+  .verdict.vf .tag{color:var(--red)}
+  .verdict .who2 b{font:600 24px/1.1 var(--f-title);display:block}
+  .verdict .who2 span{color:var(--ink-3)}
+  .figs{display:flex;gap:24px;flex-wrap:wrap;grid-column:1/-1;padding-top:14px;border-top:1px solid var(--rule)}
+  .figs div{display:grid;gap:2px}
+  .figs b{font:600 22px/1 var(--f-title)}
+  .figs small{color:var(--ink-3);font-size:13px}
+  .proof{display:grid;gap:0;border:1px solid var(--rule);border-radius:var(--r);background:#fff}
+  .proof div{display:grid;grid-template-columns:auto 170px 1fr;gap:12px;align-items:start;padding:10px 14px;border-bottom:1px solid var(--rule);font-size:14px}
+  .proof div:last-child{border-bottom:0}
+  .proof .ok{color:var(--green)} .proof .no{color:var(--red)}
+  .proof b{font-weight:600}
+  .proof span{color:var(--ink-2);overflow-wrap:anywhere}
+  .concl{font:italic 400 15px/1.5 var(--f-ui);color:var(--ink-2);max-width:none;border-left:0;padding:0}
+
+  /* ledger */
+  .nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .node{position:relative;padding:22px 22px 18px;display:grid;gap:14px}
+  .node .h{display:flex;align-items:center;gap:14px;position:relative;z-index:1}
+  .node .h b{font:700 22px/1 var(--f-title);letter-spacing:.1em;text-transform:uppercase;display:block}
+  .node .h small{color:var(--ink-3);font-style:italic}
+  .node dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px;position:relative;z-index:1}
+  .node dt{color:var(--ink-3)} .node dd{text-align:right;font-weight:500;overflow-wrap:anywhere}
+  .node .acts{display:flex;gap:8px;flex-wrap:wrap;position:relative;z-index:1}
+  .bigflare svg{width:30px;height:58px}
+  .cluster{display:flex;gap:28px;flex-wrap:wrap;align-items:center;padding:16px 20px}
+  .cluster div b{display:block;font:600 26px/1 var(--f-title)}
+  .cluster div small{color:var(--ink-3)}
+  .feed{font-size:14px}
+  .feed td{padding:8px 14px}
+  .feed .data{color:var(--ink-3)}
+  .drill{display:grid;gap:6px;margin-top:6px}
+  .drill div{display:flex;gap:10px;align-items:flex-start;font-size:14px}
+  .drill .ok{color:var(--green)} .drill .no{color:var(--red)}
+
+  @media (max-width:1100px){.inv{grid-template-columns:minmax(0,1fr)}.caselist{max-height:260px}.nodes{grid-template-columns:1fr}}
+  @media (max-width:820px){
+    .app{height:auto;min-height:100vh}
+    .body{grid-template-columns:minmax(0,1fr)}
+    .verdict{grid-template-columns:1fr;padding:22px 20px}
+    .verdict .tag{justify-self:start;font-size:24px}
+    .tabs2{overflow-x:auto}
+    .tabs2 button{white-space:nowrap;flex:none}
+    .evi{grid-template-columns:auto minmax(0,1fr)}
+    .evi>span:last-child{grid-column:2}
+    .evi b{overflow-wrap:anywhere}
+    .rail{flex-direction:row;overflow:auto;border-right:0;border-bottom:1.5px solid var(--ink);padding:8px}
+    .rail .sp,.rail a{display:none}
+    .rail button{flex:none}
+    .toplights .light .lbl{display:none}
+    .who small{display:none}
+    .seals{grid-template-columns:1fr}
+    .proof div{grid-template-columns:auto 1fr}.proof div span{grid-column:2}
+    table.t .hide-s{display:none}
+  }
 </style>
 </head>
 <body>
-<header>
-  <div class="logo">⛨</div>
-  <div><h1>TRACE<b>SEAL</b> · Forensic Authority</h1>
-  <div class="sub">Identities · investigations · ledger health — <span id="meHead">not signed in</span></div></div>
-</header>
-<nav class="tabs">
-  <button onclick="showTab(1)">Officers</button>
-  <button onclick="showTab(2)">Investigations</button>
-  <button onclick="showTab(3)">Documents</button>
-  <button onclick="showTab(4)">Ledger health</button>
-</nav>
-<main>
-<div class="card">
-  <div class="row" style="align-items:center">
-    <input id="luser" value="authority_head" style="max-width:200px"/>
-    <input id="lpass" type="password" value="authority_head_pass" style="max-width:200px"/>
-    <button class="primary" onclick="login()">Sign in</button>
+
+<div class="gate" id="gate">
+  <div class="plate neat" id="gatePlate">
+    <div class="cartouche">
+      <div style="display:flex;align-items:center;justify-content:center;gap:10px"><span class="mk"></span><span class="t">TraceSeal</span></div>
+      <div class="s">Forensic Authority</div>
+      <hr/>
+      <div class="n">Officer identities, leak investigations, ledger health.</div>
+    </div>
   </div>
-  <div class="hint">Authority UI password opens this console only — it never unlocks escrow secrets or private keys.</div>
+  <div class="form">
+    <div>
+      <h1>Authority sign-in</h1>
+      <p class="muted" style="margin-top:6px">This console never unlocks officers' private keys or escrow secrets by itself.</p>
+    </div>
+    <form id="loginForm" novalidate>
+      <label class="field"><span>Username</span><input class="input" id="luser" value="authority_head" autocomplete="username" spellcheck="false"/></label>
+      <label class="field"><span>Password</span><input class="input" id="lpass" type="password" autocomplete="current-password"/></label>
+      <div class="err" id="loginErr" role="alert"></div>
+      <button class="btn primary lg" type="submit" id="loginBtn">Sign in</button>
+    </form>
+    <p class="demo" id="demoCreds" hidden>Demo mode is on. <button type="button" class="btn ghost sm" id="showCreds" aria-expanded="false">Show development accounts</button><span id="creds" hidden><br>Development accounts: <span class="data">authority_head</span> / <span class="data">authority_head_pass</span>; second approver <span class="data">authority</span> / <span class="data">authority_pass</span>.</span></p>
+    <p class="demo"><a href="/">Back to overview</a></p>
+  </div>
 </div>
 
-<section class="panel" id="p1" style="display:block">
-  <div class="card"><h2>Officers — create · renew · revoke</h2>
-    <div class="row">
-      <input id="oId" placeholder="Navy ID"/><input id="oName" placeholder="Name"/><input id="oRank" placeholder="Rank"/>
-      <button class="primary" onclick="oCreate()">Create (365d)</button>
-    </div>
-    <div class="row"><input id="oSel" placeholder="Navy ID"/>
-      <button onclick="oRenew()">Renew</button>
-      <button class="danger" onclick="oRevoke()">Revoke</button>
-      <button onclick="oList()">Refresh list</button></div>
-    <div id="oTable" class="hint">—</div>
-    <div class="hint">Then enroll cryptographic identity: use the Lab console enroll, or the officer's first login after you share their Navy ID + keystore password in person.</div>
+<div class="app" id="app" hidden>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="mk"></span><b>TRACESEAL</b><span>Forensic Authority</span></a>
+    <div class="spacer"></div>
+    <div class="toplights" id="topLights" title="Ledger nodes"></div>
+    <div class="who"><span class="av" id="avatar"></span><span><b id="whoName"></b><small id="whoRole"></small></span></div>
+    <button class="btn ghost sm" id="signOut"></button>
+  </header>
+  <div class="body">
+    <nav class="rail" aria-label="Sections">
+      <button data-v="officers"><span data-i="users"></span>Officers<span class="n" id="nOff">0</span></button>
+      <button data-v="cases"><span data-i="trace"></span>Investigations<span class="n" id="nCase">0</span></button>
+      <button data-v="docs"><span data-i="folder"></span>Documents<span class="n" id="nDoc">0</span></button>
+      <button data-v="ledger"><span data-i="light"></span>Ledger</button>
+      <span class="sp"></span>
+      <a href="/lab"><span data-i="flask"></span>Forensic lab</a>
+      <a href="/guide"><span data-i="book"></span>Demo guide</a>
+    </nav>
+    <main class="work" id="work"><div class="work-in" id="view"></div></main>
   </div>
-</section>
+</div>
 
-<section class="panel" id="p2" style="display:none">
-  <div class="card"><h2>Investigations</h2>
-    <div class="row"><input id="cReason" placeholder="reason / incident"/><button class="primary" onclick="cCreate()">New investigation</button></div>
-    <div class="row"><select id="cSel"></select><button onclick="cRefresh()">Refresh</button></div>
-    <div class="row"><select id="leakSel"></select><button onclick="evFile()">File leak as evidence</button></div>
-    <div class="row"><input id="escReason" placeholder="escrow reason"/><button onclick="escReq()">Request escrow</button></div>
-    <div class="row"><input id="escId" placeholder="ESC-xxx"/><input id="escUser" value="authority"/><button onclick="escApprove()">Approve (need 2)</button></div>
-    <div class="row"><button class="primary" onclick="cTrace()">Run gated trace</button></div>
-    <div class="row"><button onclick="window.open('/api/case/report/json?case_id='+$('cSel').value+'&token='+encodeURIComponent(TOK))">Report JSON</button>
-      <button onclick="window.open('/api/case/report/pdf?case_id='+$('cSel').value+'&token='+encodeURIComponent(TOK))">Report PDF</button></div>
-    <div id="cOut" class="hint">—</div>
-    <div id="verdict" class="verdict" style="display:none"><div class="big" id="vBig">—</div><div id="vSmall"></div></div>
-  </div>
-</section>
-
-<section class="panel" id="p3" style="display:none">
-  <div class="card"><h2>Documents</h2><div id="docTable" class="hint">—</div>
-    <div class="row"><button onclick="purgeCopies()">Purge old copies (TTL)</button></div>
-    <div class="hint">Retires released copies older than the TTL — key files untouched, re-decrypt re-issues.</div>
-  </div>
-</section>
-
-<section class="panel" id="p4" style="display:none">
-  <div class="card"><h2>Ledger health — Node A · B · C</h2>
-    <div id="nodes" class="hint">—</div>
-    <div class="row"><select id="nodeSel"><option value="0">A</option><option value="1">B</option><option value="2">C</option></select>
-      <button onclick="nodeState(true)">Rejoin</button><button class="danger" onclick="nodeState(false)">Offline</button></div>
-    <div class="row"><button class="danger" onclick="nodeKill()">KILL process</button><button onclick="nodeRestart()">Restart + heal</button></div>
-    <div class="row"><button onclick="recTest()">Recovery drill</button><button onclick="cpExport()">Export checkpoint</button></div>
-    <div id="healthOut" class="hint">—</div>
-    <div class="hint"><a href="/lab">Forensic Lab (advanced console: attack matrix, raw ledger feed)</a></div>
-  </div>
-  <div class="card"><h2>Messages</h2><div class="log" id="log"></div></div>
-</section>
-</main>
+<script src="/static/ts/chart.js"></script>
 <script>
-let TOK="";
-const $=id=>document.getElementById(id);
-function showTab(n){document.querySelectorAll(".panel").forEach((p,i)=>p.style.display=i===n-1?"block":"none");}
-function log(m){const d=document.createElement("div");d.textContent=`[${new Date().toLocaleTimeString()}] ${m}`;$("log").prepend(d);}
-async function login(){
-  const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({username:$("luser").value.trim(),password:$("lpass").value})});
-  const j=await r.json();
-  if(!r.ok){log("refused: "+(j.detail||r.status));return;}
-  TOK=j.token; $("meHead").textContent=`${j.user} (${j.role})`;
-  log(`signed in as ${j.user} — ${j.role}`); oList(); docs(); health();
-}
-async function api(path,body){
-  body=Object.assign({},body||{},{token:TOK});
-  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-  const j=await r.json().catch(()=>({detail:"bad json"}));
-  if(!r.ok){log(`refused ${path}: ${j.detail||r.status}`);throw j;}
-  return j;
-}
-async function oCreate(){
-  const r=await api("/api/officers",{navy_id:$("oId").value,name:$("oName").value,rank:$("oRank").value||"—"});
-  log(`officer ${r.navy_id} created, expires ${r.expires_human}`); oList();
-}
-async function oRenew(){const id=$("oSel").value.trim();if(!id)return;
-  const r=await fetch(`/api/officers/${id}/renew`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOK,navy_id:id})}).then(r=>r.json());
-  log(`renewed ${id} → ${r.expires_human}`);oList();}
-async function oRevoke(){const id=$("oSel").value.trim();if(!id)return;
-  await fetch(`/api/officers/${id}/revoke`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOK,navy_id:id,reason:"authority decision"})});
-  log(`revoked ${id} (history kept)`);oList();}
-async function oList(){
-  const l=await fetch("/api/officers?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>({officers:[]}));
-  $("oTable").innerHTML=(l.officers||[]).map(o=>`<div class="kv"><span><b>${o.navy_id}</b> ${o.name} · ${o.rank_or_designation}</span><b>${o.computed_status} · exp ${o.expires_human}</b></div>`).join("")||"—";
-}
-async function cCreate(){
-  const r=await api("/api/case/create",{investigator:"authority",reason:$("cReason").value||"suspected leak",doc_id:null});
-  log(`case ${r.case_id} open`);cRefresh();
-}
-async function cRefresh(){
-  const l=await fetch("/api/case/list?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>({cases:[]}));
-  $("cSel").innerHTML=(l.cases||[]).map(c=>`<option value="${c.case_id}">${c.case_id} · ${c.state}</option>`).join("")||"<option value=''>—</option>";
-  const st=await fetch("/api/status").then(r=>r.json());
-  $("leakSel").innerHTML=(st.leaks||[]).map(f=>`<option>${f}</option>`).join("")||"<option value=''>—</option>";
-  const id=$("cSel").value;if(!id)return;
-  const c=await fetch(`/api/case/get?case_id=${id}&token=`+encodeURIComponent(TOK)).then(r=>r.json());
-  $("cOut").innerHTML=`<b>${c.case_id}</b> ${c.state} · evidence ${c.evidence.length} · final ${c.final_status||"—"}`;
-}
-async function evFile(){
-  const id=$("cSel").value,leak=$("leakSel").value;if(!id||!leak)return;
-  const r=await api("/api/case/evidence/from-leak",{case_id:id,leak_name:leak});
-  log(`evidence ${r.evidence_id} chained`);cRefresh();
-}
-async function escReq(){
-  const id=$("cSel").value;if(!id)return;
-  const c=await fetch(`/api/case/get?case_id=${id}&token=`+encodeURIComponent(TOK)).then(r=>r.json());
-  const r=await api("/api/escrow/request",{case_id:id,rid:"*",doc_id:c.doc_id||"*",requester:"authority",reason:$("escReason").value||"trace"});
-  $("escId").value=r.request_id;log(`escrow ${r.request_id} pending — 2 approvals needed`);cRefresh();
-}
-async function escApprove(){
-  const r=await api("/api/escrow/approve",{request_id:$("escId").value,authority_user:$("escUser").value||"authority"});
-  log(`approval → ${r.status}`);cRefresh();
-}
-async function cTrace(){
-  const id=$("cSel").value;if(!id)return;
-  const c=await fetch(`/api/case/get?case_id=${id}&token=`+encodeURIComponent(TOK)).then(r=>r.json());
-  const ev=(c.evidence||[]).slice(-1)[0];if(!ev){log("file evidence first");return;}
-  const t=await api("/api/case/trace",{case_id:id,evidence_id:ev.evidence_id,doc_id:c.doc_id||null});
-  $("verdict").style.display="block";$("vBig").textContent=t.verdict;
-  $("vSmall").textContent=t.verdict==="ATTRIBUTED"?`${(t.best||{}).recipient} · z=${(t.best||{}).z}σ`:`best z=${(t.best||{}).z}σ — no accusation`;
-  log(`trace ${t.verdict}`);cRefresh();
-}
-async function docs(){
-  const st=await fetch("/api/status").then(r=>r.json());
-  $("docTable").innerHTML=(st.doc_list||[]).map(d=>`<div class="kv"><span><b>${d.doc_id}</b> ${d.name}</span><b>sealed: ${d.wrapped.join(",")||"—"}</b></div>`).join("")||"—";
-}
-async function purgeCopies(){
-  const r=await api("/api/copies/purge",{});
-  log(`purged ${r.purged} old copies (TTL ${r.ttl_seconds}s)`);
-}
-async function health(){
-  const h=await fetch("/api/ledger/health?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>null);
-  if(!h)return;
-  $("nodes").innerHTML=Object.entries(h.nodes).map(([k,v])=>`<div class="kv"><span><b>${k.toUpperCase()}</b> ${v.node_id||""}</span><b>${v.online?"rows "+v.rows:"OFFLINE"} · ${v.chain_ok===true?"chain OK":v.why||""}</b></div>`).join("");
-  $("healthOut").innerHTML=`online <b>${h.online}/3</b> · ${h.write_state} · seq <b>${h.latest_seq}</b> · checkpoints <b>${h.checkpoint_sigs_ok?"VALID":"INVALID"}</b>`;
-}
-async function nodeState(on){const r=await api("/api/node/state",{node:parseInt($("nodeSel").value)||0,online:on});log(r.why);health();}
-async function nodeKill(){const r=await api("/api/node/kill",{node:parseInt($("nodeSel").value)||0});log("killed: "+r.why);health();}
-async function nodeRestart(){const r=await api("/api/node/restart",{node:parseInt($("nodeSel").value)||0});log("restart: "+r.why);health();}
-async function recTest(){const r=await api("/api/recovery/test",{});log("recovery drill: "+(r.ok?"PASS":"FAIL"));}
-async function cpExport(){const r=await api("/api/checkpoint/export",{});log("checkpoint seq "+r.sequence+" exported");}
+(function () {
+  "use strict";
+  const { $, $$, esc, icon } = TS;
+  const S = { tok: "", me: null, v: "cases", status: null, health: null, officers: [], cases: [], caseId: null, escrow: [], cosign: null, demo: true };
+
+  $$(".mk").forEach((m) => (m.innerHTML = TS.mark(26)));
+  $$("[data-i]").forEach((m) => (m.outerHTML = icon(m.dataset.i)));
+  $("#gatePlate").insertAdjacentHTML("afterbegin", TS.harbour({ seed: 4411, soundings: 60, compass: { x: 0.62, y: 0.74, r: 0.085 } }));
+  $("#signOut").innerHTML = icon("out") + '<span class="sr-only">Sign out</span>';
+  TS.get("/api/status").then((st) => { S.demo = !!st.demo_mode; $("#demoCreds").hidden = !S.demo; }).catch(() => {});
+  $("#showCreds").addEventListener("click", (e) => { const on = $("#creds").hidden; $("#creds").hidden = !on; e.currentTarget.setAttribute("aria-expanded", on); e.currentTarget.textContent = on ? "Hide development accounts" : "Show development accounts"; });
+
+  // ---------------------------------------------------------------- session
+  const store = (t) => { try { t ? sessionStorage.setItem("ts.auth", t) : sessionStorage.removeItem("ts.auth"); } catch (_) {} };
+  $("#loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("#loginErr").textContent = "";
+    await TS.busy($("#loginBtn"), async () => {
+      try {
+        const j = await TS.post("/api/login", { username: $("#luser").value.trim(), password: $("#lpass").value });
+        $("#lpass").value = "";
+        await enter(j.token, j);
+      } catch (err) {
+        $("#loginErr").innerHTML = icon("alert") + "<span></span>";
+        $("#loginErr").lastChild.textContent = err.status === 401 ? "Username or password is wrong." : err.message;
+      }
+    });
+  });
+  async function enter(tok, who) {
+    S.tok = tok;
+    try {
+      S.health = await TS.get("/api/ledger/health", { token: tok });
+    } catch (e) { store(""); return; }
+    if (!who) {
+      const b = JSON.parse(atob(tok.split(".")[0].replace(/-/g, "+").replace(/_/g, "/")));
+      who = { user: b.u, role: b.r };
+    }
+    S.me = who;
+    store(tok);
+    $("#gate").hidden = true; $("#app").hidden = false;
+    $("#avatar").textContent = TS.initials(who.user.replace(/_/g, " "));
+    $("#whoName").textContent = who.user;
+    $("#whoRole").textContent = who.role.replace(/_/g, " ").toLowerCase();
+    lights();
+    await Promise.all([loadStatus(), loadOfficers(), loadCases()]);
+    go(location.hash.slice(1) || "cases");
+    setInterval(pollHealth, 6000);
+  }
+  $("#signOut").addEventListener("click", () => { store(""); location.hash = ""; location.reload(); });
+  const auth = (b) => Object.assign({}, b || {}, { token: S.tok });
+
+  // ---------------------------------------------------------------- data
+  async function loadStatus() { S.status = await TS.get("/api/status"); $("#nDoc").textContent = (S.status.doc_list || []).length; }
+  async function loadOfficers() {
+    const l = await TS.get("/api/officers", { token: S.tok }).catch(() => ({ officers: [] }));
+    S.officers = l.officers || [];
+    $("#nOff").textContent = S.officers.length;
+  }
+  async function loadCases() {
+    const l = await TS.get("/api/case/list", { token: S.tok }).catch(() => ({ cases: [] }));
+    S.cases = (l.cases || []).slice().sort((a, b) => b.created - a.created);
+    $("#nCase").textContent = S.cases.filter((c) => !/CLOSED|DISPUTED/.test(c.state)).length;
+  }
+  async function pollHealth() {
+    try {
+      let h = await TS.get("/api/ledger/health", { token: S.tok });
+      const bad = (x) => !x.quorum_ok || Object.values(x.nodes || {}).some((n) => n.online && n.chain_ok === false);
+      // a replica read mid-write can look broken for an instant: confirm once
+      if (bad(h)) { await new Promise((r) => setTimeout(r, 1500)); h = await TS.get("/api/ledger/health", { token: S.tok }); }
+      S.health = h; lights(); if (S.v === "ledger") ledgerNodes();
+    } catch (_) {}
+  }
+  function lights() {
+    const h = S.health || { nodes: {} };
+    $("#topLights").innerHTML = TS.lights(h.nodes) +
+      '<span class="wstate" style="color:' + (h.quorum_ok ? "var(--green)" : "var(--red)") + '">' + esc(h.write_state || "—") + "</span>";
+  }
+
+  // ---------------------------------------------------------------- router
+  function go(v) {
+    if (!["officers", "cases", "docs", "ledger"].includes(v)) v = "cases";
+    S.v = v;
+    history.replaceState(null, "", "#" + v);
+    $$(".rail button").forEach((b) => b.setAttribute("aria-current", b.dataset.v === v ? "page" : "false"));
+    $("#work").scrollTop = 0;
+    ({ officers: vOfficers, cases: vCases, docs: vDocs, ledger: vLedger })[v]();
+  }
+  $$(".rail button").forEach((b) => b.addEventListener("click", () => go(b.dataset.v)));
+  const fail = (e) => TS.toast(e.message || String(e), "bad");
+
+  // ================================================================ OFFICERS
+  function vOfficers() {
+    $("#view").innerHTML =
+      '<div class="vh"><div><h1>Officers</h1><p>Identities are valid for 365 days. Renewal and revocation are new ledger events; history is never rewritten.</p></div></div>' +
+      '<form class="panel panel-b" id="oForm" novalidate><div class="row">' +
+      '<label class="field" style="max-width:180px"><span>Navy ID</span><input class="input data" id="oId" autocapitalize="characters" spellcheck="false"/></label>' +
+      '<label class="field"><span>Full name</span><input class="input" id="oName"/></label>' +
+      '<label class="field" style="max-width:220px"><span>Rank</span><input class="input" id="oRank" placeholder="e.g. Lieutenant Commander"/></label>' +
+      '<button class="btn primary" id="oBtn" type="submit">' + icon("plus") + "Create officer</button></div>" +
+      '<div class="err" id="oErr" style="margin-top:10px"></div></form>' +
+      '<div class="panel" id="oTable"></div>';
+    $("#oForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = $("#oId").value.trim(), nm = $("#oName").value.trim();
+      $("#oErr").textContent = "";
+      if (!id || !nm) { $("#oErr").textContent = "Navy ID and full name are required."; return; }
+      await TS.busy($("#oBtn"), async () => {
+        try {
+          const r = await TS.post("/api/officers", auth({ navy_id: id, name: nm, rank: $("#oRank").value.trim() || "—" }));
+          TS.toast(r.navy_id + " created. Next: issue their keys.", "ok");
+          $("#oForm").reset();
+          await loadOfficers(); oTable(r.navy_id);
+        } catch (err) { $("#oErr").textContent = err.message; }
+      });
+    });
+    oTable();
+  }
+  function oTable(openKeysFor) {
+    if (!S.officers.length) {
+      $("#oTable").innerHTML = '<div class="empty">' + icon("users", "lg") + "<h3>No officers yet</h3><p>Create an officer above, then issue their keys with a keystore password you hand over in person.</p></div>";
+      return;
+    }
+    $("#oTable").innerHTML = '<table class="t"><thead><tr><th>Navy ID</th><th>Officer</th><th>Status</th><th class="hide-s">Validity</th><th class="hide-s">Keys</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>' +
+      S.officers.map((o) => {
+        const st = o.computed_status;
+        const left = Math.max(0, (o.expires_at - Date.now() / 1000) / 86400);
+        const col = st !== "ACTIVE" ? "var(--red)" : left < 30 ? "var(--amber)" : "var(--green)";
+        const hasKeys = !!(o.key_id || o.ml_dsa_pk_fp);
+        return '<tr class="rowx" data-id="' + esc(o.navy_id) + '"><td class="data"><b>' + esc(o.navy_id) + "</b></td>" +
+          "<td><b>" + esc(o.name) + '</b><br><small class="muted">' + esc(o.rank_or_designation || "") + "</small></td>" +
+          '<td><span class="pill ' + (st === "ACTIVE" ? "ok" : st === "EXPIRED" ? "warn" : "bad") + '">' + esc(st) + "</span></td>" +
+          '<td class="hide-s"><div class="vbar" title="' + Math.round(left) + ' days left"><i style="width:' + Math.min(100, left / 3.65).toFixed(1) + "%;background:" + col + '"></i></div><small class="muted">until ' + esc(o.expires_human) + "</small></td>" +
+          '<td class="hide-s">' + (hasKeys ? '<span class="keys">' + icon("key") + '<span class="data">' + esc(o.key_id || o.ml_dsa_pk_fp) + "</span></span>" : '<span class="pill warn">Not issued</span>') + "</td>" +
+          '<td><div class="inline act">' +
+          (hasKeys ? "" : '<button class="btn sm primary" data-a="keys">' + icon("key") + "Issue keys</button>") +
+          '<button class="btn sm" data-a="renew">' + icon("refresh") + "Renew</button>" +
+          (st === "REVOKED" ? "" : '<button class="btn sm danger" data-a="revoke">' + icon("ban") + "Revoke</button>") +
+          "</div></td></tr>";
+      }).join("") + "</tbody></table>";
+    $$("#oTable [data-a]").forEach((b) => b.addEventListener("click", () => oAction(b.closest("tr").dataset.id, b.dataset.a, b)));
+    if (openKeysFor) { const b = $('#oTable tr[data-id="' + CSS.escape(openKeysFor) + '"] [data-a="keys"]'); if (b) b.click(); }
+  }
+  function oAction(id, a, btn) {
+    const cell = btn.closest(".act");
+    if (a === "renew") {
+      return TS.busy(btn, async () => {
+        try { const r = await TS.post("/api/officers/" + encodeURIComponent(id) + "/renew", auth({ navy_id: id })); TS.toast(id + " renewed until " + r.expires_human, "ok"); await loadOfficers(); oTable(); }
+        catch (e) { fail(e); }
+      });
+    }
+    if (a === "keys") {
+      cell.innerHTML = '<input class="input" type="password" placeholder="Keystore password (8+)" autocomplete="new-password"/><button class="btn sm primary">Seal keys</button><button class="btn sm ghost">Cancel</button>';
+      const [inp, ok, cancel] = [cell.children[0], cell.children[1], cell.children[2]];
+      inp.focus();
+      cancel.addEventListener("click", () => oTable());
+      ok.addEventListener("click", () => {
+        if (inp.value.length < 8) { inp.setAttribute("aria-invalid", "true"); TS.toast("Use at least 8 characters for the keystore password.", "bad"); return; }
+        TS.busy(ok, async () => {
+          try {
+            await TS.post("/api/enroll", auth({ rid: id, password: inp.value }));
+            TS.toast("Keys issued to " + id + ". Hand the password over in person.", "ok");
+            await loadOfficers(); oTable();
+          } catch (e) { fail(e); }
+        });
+      });
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok.click(); if (e.key === "Escape") oTable(); });
+      return;
+    }
+    if (a === "revoke") {
+      cell.innerHTML = '<input class="input" placeholder="Reason, recorded on the ledger"/><button class="btn sm danger">Confirm revoke</button><button class="btn sm ghost">Cancel</button>';
+      const [inp, ok, cancel] = [cell.children[0], cell.children[1], cell.children[2]];
+      inp.focus();
+      cancel.addEventListener("click", () => oTable());
+      ok.addEventListener("click", () => {
+        if (!inp.value.trim()) { inp.setAttribute("aria-invalid", "true"); return; }
+        TS.busy(ok, async () => {
+          try { await TS.post("/api/officers/" + encodeURIComponent(id) + "/revoke", auth({ navy_id: id, reason: inp.value.trim() })); TS.toast(id + " revoked. History kept.", "ok"); await loadOfficers(); oTable(); }
+          catch (e) { fail(e); }
+        });
+      });
+    }
+  }
+
+  // ================================================================ INVESTIGATIONS
+  function vCases() {
+    $("#view").innerHTML =
+      '<div class="vh"><div><h1>Investigations</h1><p>File the leaked copy, collect two authority approvals, then trace. The tracer refuses to run without both.</p></div></div>' +
+      '<div class="inv"><div class="cases">' +
+      '<form class="panel panel-b" id="cForm" style="display:grid;gap:10px" novalidate><label class="field"><span>New investigation</span><input class="input" id="cReason" placeholder="What happened, e.g. brief found on public channel"/></label>' +
+      '<button class="btn primary" id="cBtn" type="submit">' + icon("plus") + "Open investigation</button></form>" +
+      '<div class="panel"><div class="caselist" id="caseList"></div></div></div>' +
+      '<div id="caseWork"></div></div>';
+    $("#cForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const reason = $("#cReason").value.trim();
+      if (!reason) { $("#cReason").setAttribute("aria-invalid", "true"); $("#cReason").focus(); return; }
+      await TS.busy($("#cBtn"), async () => {
+        try {
+          const r = await TS.post("/api/case/create", auth({ investigator: S.me.user, reason: reason, doc_id: null }));
+          $("#cReason").value = ""; $("#cReason").removeAttribute("aria-invalid");
+          await loadCases(); S.caseId = r.case_id; caseList(); caseWork();
+        } catch (err) { fail(err); }
+      });
+    });
+    if (!S.caseId && S.cases.length) S.caseId = S.cases[0].case_id;
+    caseList(); caseWork();
+  }
+  const stateStyle = (st) => ({ OPEN: "info", EVIDENCE: "info", ATTRIBUTED: "info", UNATTRIBUTED: "idle", CLOSED: "idle", DISPUTED: "warn" }[st] || "idle");
+  function caseList() {
+    if (!S.cases.length) { $("#caseList").innerHTML = '<div class="empty" style="padding:28px 16px"><p>No investigations yet. Open one when a copy surfaces.</p></div>'; return; }
+    $("#caseList").innerHTML = S.cases.map((c) =>
+      '<button class="case" data-id="' + esc(c.case_id) + '" aria-current="' + (c.case_id === S.caseId) + '"><span class="top"><span class="id">' + esc(c.case_id) +
+      '</span><span class="pill ' + stateStyle(c.final_status || c.state) + '">' + esc(c.final_status || c.state) + '</span></span><span class="rs">' + esc(c.reason) + '</span><small class="muted">' + TS.ago(c.created) + " · " + esc(c.investigator) + "</small></button>").join("");
+    $$("#caseList .case").forEach((b) => b.addEventListener("click", () => { S.caseId = b.dataset.id; S.cosign = null; caseList(); caseWork(); }));
+  }
+
+  async function caseWork() {
+    const host = $("#caseWork");
+    if (!S.caseId) {
+      host.innerHTML = '<div class="panel empty" style="padding:64px 24px">' + icon("trace", "lg") + "<h3>No investigation selected</h3><p>Open an investigation on the left. Each one walks from evidence to a verdict you can hand to a board of inquiry.</p></div>";
+      return;
+    }
+    let c, esc_;
+    try {
+      [c, esc_] = await Promise.all([TS.get("/api/case/get", { case_id: S.caseId, token: S.tok }), TS.get("/api/escrow/list", { token: S.tok })]);
+    } catch (e) { host.innerHTML = '<div class="panel empty"><h3>Could not load this investigation</h3><p>' + esc(e.message) + "</p></div>"; return; }
+    await loadStatus();
+    const reqs = (esc_.requests || []).filter((r) => r.case_id === c.case_id).sort((a, b) => (b.created || 0) - (a.created || 0));
+    // an approved request governs the case; otherwise show the newest open one
+    const req = reqs.find((r) => ["APPROVED", "RELEASED"].includes(r.status)) || reqs.find((r) => r.status !== "DENIED") || null;
+    const approved = req && ["APPROVED", "RELEASED"].includes(req.status);
+    const hasEv = (c.evidence || []).length > 0;
+    const traced = !!c.trace;
+    const closed = /CLOSED|DISPUTED/.test(c.state);
+    const legCls = (done, now) => "leg " + (done ? "done" : now ? "now" : "later");
+
+    host.innerHTML =
+      '<div class="vh" style="margin-bottom:18px"><div><h2 style="font-size:28px">' + esc(c.reason) + "</h2>" +
+      '<p><span class="data">' + esc(c.case_id) + "</span> · opened " + TS.ago(c.created) + " by " + esc(c.investigator) + "</p></div>" +
+      '<span class="pill ' + stateStyle(c.final_status || c.state) + '">' + esc(c.final_status || c.state) + "</span></div>" +
+      '<div class="legs">' +
+      // --- leg 1: evidence
+      '<section class="' + legCls(hasEv, !hasEv) + '"><span class="pt">' + icon("doc") + '</span><div class="card"><header><h3>Evidence</h3><span class="muted">' + (c.evidence || []).length + " filed</span></header>" +
+      (c.evidence || []).map((e) => '<div class="evi">' + icon("lock") + '<span><b>' + esc(e.original_filename) + '</b><br><span class="data">sha256 ' + esc(e.sha256.slice(0, 20)) + "…</span></span><span class='muted' style='font-size:13px'>" + esc(e.evidence_id) + " · " + TS.ago(e.uploaded) + "</span></div>").join("") +
+      (closed ? "" : evidenceTools()) + "</div></section>" +
+      // --- leg 2: escrow
+      '<section class="' + legCls(approved, hasEv && !approved) + '"><span class="pt">' + icon("key") + '</span><div class="card"><header><h3>Two-authority approval</h3><span class="muted">' + (req ? esc(req.request_id) + " · " + esc(req.status) : "not requested") + "</span></header>" +
+      escrowHTML(req, hasEv, closed) + "</div></section>" +
+      // --- leg 3: trace
+      '<section class="' + legCls(traced, approved && !traced) + '"><span class="pt">' + icon("trace") + '</span><div class="card"><header><h3>Trace</h3>' +
+      (approved && hasEv && !closed ? '<button class="btn ' + (traced ? "" : "primary") + '" id="traceBtn">' + icon("trace") + (traced ? "Trace again" : "Run trace") + "</button>" : "") + "</header>" +
+      '<div id="traceOut">' + (traced ? TS.soundings(c.trace) : '<p class="muted">Every candidate session is re-derived from escrow and the ledger and scored with the same shift search. Scores are plotted against the 6σ safety contour.</p>') + "</div></div></section>" +
+      // --- leg 4: verdict
+      '<section class="' + legCls(closed, traced && !closed) + '"><span class="pt">' + icon("scale") + '</span><div class="card"><header><h3>Verdict and report</h3></header>' +
+      (traced ? verdictHTML(c) : '<p class="muted">The verdict appears after the trace: ATTRIBUTED only beyond 6σ with a 2σ margin and a valid proof chain; otherwise UNATTRIBUTED.</p>') +
+      "</div></section></div>";
+
+    wireEvidence(c); wireEscrow(c, req); wireTrace(c); wireVerdict(c);
+  }
+
+  function evidenceTools() {
+    const leaks = (S.status && S.status.leaks) || [];
+    const copies = (S.status && S.status.copies) || [];
+    return '<div class="tabs2" role="tablist"><button role="tab" aria-selected="true" data-t="found">Surfaced copies</button><button role="tab" aria-selected="false" data-t="upload">Upload a file</button>' +
+      (S.demo ? '<button role="tab" aria-selected="false" data-t="sim">Simulate a leak (demo)</button>' : "") + "</div>" +
+      '<div data-p="found" class="row">' + (leaks.length ? '<label class="field"><span>Leaked copy on this machine</span><select class="input" id="leakSel">' + leaks.map((f) => "<option>" + esc(f) + "</option>").join("") + '</select></label><button class="btn primary" id="fileLeak">' + icon("plus") + "File as evidence</button>" : '<p class="muted">No surfaced copies yet.' + (S.demo ? " Use Simulate a leak to create one from a released copy." : "") + "</p>") + "</div>" +
+      '<div data-p="upload" class="row" hidden><label class="field"><span>Leaked PDF</span><input class="input" type="file" id="evFile" accept="application/pdf" style="padding-top:8px"/></label><button class="btn primary" id="upEv">' + icon("upload") + "Upload and file</button></div>" +
+      (S.demo ? '<div data-p="sim" class="row" hidden>' + (copies.length ? '<label class="field"><span>Released copy</span><select class="input" id="copySel">' + copies.map((f) => "<option>" + esc(f) + "</option>").join("") + '</select></label>' +
+        '<label class="field" style="max-width:220px"><span>How it leaked</span><select class="input" id="atkSel"><option value="jpeg30">Recompressed (JPEG 30)</option><option value="jpeg60">Recompressed (JPEG 60)</option><option value="crop50">Cropped to half</option><option value="crop30">Cropped to a third</option><option value="clean">Forwarded unchanged</option><option value="shift">Shifted scan</option><option value="screenshot">Screenshot</option></select></label>' +
+        '<button class="btn" id="simLeak">' + icon("alert") + "Create leaked copy</button>" : '<p class="muted">No released copies exist. An officer must open a document first.</p>') + "</div>" : "");
+  }
+  function wireEvidence(c) {
+    $$(".tabs2 button").forEach((b) => b.addEventListener("click", () => {
+      $$(".tabs2 button").forEach((x) => x.setAttribute("aria-selected", x === b));
+      $$("[data-p]").forEach((p) => (p.hidden = p.dataset.p !== b.dataset.t));
+    }));
+    const fl = $("#fileLeak");
+    if (fl) fl.addEventListener("click", () => TS.busy(fl, async () => {
+      try { const r = await TS.post("/api/case/evidence/from-leak", auth({ case_id: c.case_id, leak_name: $("#leakSel").value })); TS.toast(r.evidence_id + " filed and hashed", "ok"); await loadCases(); caseList(); caseWork(); }
+      catch (e) { fail(e); }
+    }));
+    const up = $("#upEv");
+    if (up) up.addEventListener("click", () => {
+      const f = $("#evFile").files[0];
+      if (!f) { TS.toast("Choose the leaked PDF first.", "bad"); return; }
+      const fd = new FormData(); fd.append("token", S.tok); fd.append("case_id", c.case_id); fd.append("file", f);
+      TS.busy(up, async () => {
+        try { const r = await TS.form("/api/case/evidence", fd); TS.toast(r.evidence_id + " filed and hashed", "ok"); await loadCases(); caseList(); caseWork(); }
+        catch (e) { fail(e); }
+      });
+    });
+    const sim = $("#simLeak");
+    if (sim) sim.addEventListener("click", () => TS.busy(sim, async () => {
+      try {
+        const r = await TS.post("/api/leak", auth({ saved_as: $("#copySel").value, attack: $("#atkSel").value }));
+        const ev = await TS.post("/api/case/evidence/from-leak", auth({ case_id: c.case_id, leak_name: r.leak }));
+        TS.toast("Leaked copy " + r.leak + " filed as " + ev.evidence_id, "ok");
+        await loadCases(); caseList(); caseWork();
+      } catch (e) { fail(e); }
+    }));
+  }
+
+  function escrowHTML(req, hasEv, closed) {
+    if (!req) {
+      if (!hasEv) return '<p class="muted">File evidence first. Then two different authorities must approve before any escrowed key material is used.</p>';
+      if (closed) return '<p class="muted">Closed without approval.</p>';
+      return '<div class="row"><label class="field"><span>Reason for release</span><input class="input" id="escReason" placeholder="e.g. trace leaked brief to its reader"/></label><button class="btn primary" id="escReq">' + icon("key") + "Request approval</button></div>";
+    }
+    const ap = req.approvals || [];
+    const slot = (a, k) => a
+      ? '<div class="sealslot ok"><div class="h"><span class="stamp">' + icon("check") + "</span><span><b>" + esc(a.user) + "</b><small>signed with authority key " + esc(a.id) + "</small></span></div><small>" + TS.ago(a.ts) + "</small></div>"
+      : k === 0
+        ? '<div class="sealslot"><div class="h"><span class="stamp">' + icon("sign") + "</span><span><b>First approval</b><small>as " + esc(S.me.user) + "</small></span></div>" +
+          (closed ? "" : '<button class="btn primary sm" id="apMe">' + icon("sign") + "Approve as " + esc(S.me.user) + "</button>") + "</div>"
+        : '<div class="sealslot"><div class="h"><span class="stamp">' + icon("users") + "</span><span><b>Second approval</b><small>a different authority signs in here</small></span></div>" +
+          (closed ? "" : '<div class="row" style="gap:8px"><label class="field" style="min-width:110px"><span>Username</span><input class="input" id="coU" autocomplete="off" spellcheck="false"' + (S.demo ? ' placeholder="authority"' : "") + '/></label><label class="field" style="min-width:110px"><span>Password</span><input class="input" id="coP" type="password" autocomplete="off"/></label></div><button class="btn sm" id="apCo">' + icon("sign") + "Sign in and approve</button>") + "</div>";
+    const mine = ap.find((a) => a.user === S.me.user);
+    const other = ap.find((a) => a.user !== S.me.user);
+    const first = mine || (ap.length && !other ? ap[0] : null);
+    const second = other && other !== first ? other : (ap.length > 1 ? ap[1] : null);
+    return '<div class="seals">' + slot(first, 0) + slot(second, 1) + "</div>" +
+      '<p class="muted" style="font-size:14px">Each approval is an ML-DSA signature by a separate authority key over this request. The approver is whoever is signed in; one account cannot approve twice.</p>';
+  }
+  function wireEscrow(c, req) {
+    const rq = $("#escReq");
+    if (rq) rq.addEventListener("click", () => TS.busy(rq, async () => {
+      try { await TS.post("/api/escrow/request", auth({ case_id: c.case_id, rid: "*", doc_id: c.doc_id || "*", requester: S.me.user, reason: $("#escReason").value.trim() || "trace leaked copy" })); caseWork(); }
+      catch (e) { fail(e); }
+    }));
+    const me = $("#apMe");
+    if (me) me.addEventListener("click", () => TS.busy(me, async () => {
+      try { const r = await TS.post("/api/escrow/approve", auth({ request_id: req.request_id })); TS.toast("Approved (" + r.status + ")", "ok"); caseWork(); }
+      catch (e) { fail(friendlyEscrow(e)); }
+    }));
+    const co = $("#apCo");
+    if (co) co.addEventListener("click", () => TS.busy(co, async () => {
+      const u = $("#coU").value.trim(), p = $("#coP").value;
+      if (!u || !p) { TS.toast("The second authority enters their own username and password.", "bad"); return; }
+      if (u === S.me.user) { TS.toast("A different authority must co-sign.", "bad"); return; }
+      try {
+        const l = await TS.post("/api/login", { username: u, password: p });
+        const r = await TS.post("/api/escrow/approve", { token: l.token, request_id: req.request_id });
+        TS.toast(u + " approved (" + r.status + ")", "ok"); caseWork();
+      } catch (e) { fail(e.status === 401 ? new Error("Second approver: wrong username or password.") : friendlyEscrow(e)); }
+    }));
+  }
+  const friendlyEscrow = (e) => /already approved/.test(e.message) ? new Error("That account holds an authority key that has already signed. Another authority must approve.") :
+    /lacks permission/.test(e.message) ? new Error("That account is not allowed to approve escrow.") : e;
+
+  function wireTrace(c) {
+    const b = $("#traceBtn");
+    if (!b) return;
+    b.addEventListener("click", () => TS.busy(b, async () => {
+      $("#traceOut").innerHTML = '<div class="scan">Re-deriving every candidate\'s mark from escrow and the ledger, scoring each against the leaked copy…</div>';
+      const ev = (c.evidence || []).slice(-1)[0];
+      try {
+        const t = await TS.post("/api/case/trace", auth({ case_id: c.case_id, evidence_id: ev.evidence_id, doc_id: c.doc_id || null }));
+        TS.toast("Trace complete: " + t.verdict, t.verdict === "VERIFICATION_FAILED" ? "bad" : "ok");
+        await loadCases(); caseList(); caseWork();
+      } catch (e) { $("#traceOut").innerHTML = '<div class="err" role="alert">' + icon("alert") + "<span>" + esc(e.message) + "</span></div>"; }
+    }));
+  }
+
+  function verdictHTML(c) {
+    const t = c.trace || {}, best = t.best || {}, id = c.identity || {}, pf = c.proof || {};
+    const v = t.verdict;
+    const cls = v === "ATTRIBUTED" ? "att" : v === "VERIFICATION_FAILED" ? "vf" : "un";
+    const single = (t.ranking || []).length < 2;
+    const margin = single ? "none" : best.z != null && t.runner_up_z != null ? (best.z - t.runner_up_z).toFixed(1) + "σ" : "—";
+    let who;
+    if (v === "ATTRIBUTED") who = "<b>" + esc(id.name || best.recipient) + "</b><span>" + esc([id.rank, id.navy_id || best.recipient].filter(Boolean).join(" · ")) + " · session <span class='data'>" + esc(best.session) + "</span></span>";
+    else if (v === "VERIFICATION_FAILED") who = "<b>Score was high, proof failed</b><span>" + esc((t.verification_failures || []).join("; ")) + "</span>";
+    else who = "<b>No accusation</b><span>" + (t.why ? esc(t.why) : "The best score did not clear the 6σ safety contour with a 2σ margin.") + "</span>";
+    const rows = [
+      ["attestation_signature", "Officer's signature"], ["pn_commitment", "Mark commitment"], ["chain", "Ledger chain"],
+      ["station_receipt", "Station receipt"], ["checkpoint", "Checkpoint coverage"], ["escrow_releases", "Escrow release"],
+    ].filter((r) => pf[r[0]] != null).map((r) => {
+      const val = String(pf[r[0]]);
+      const ok = /^(VALID|matches|covered|2-of-3|ok|chain OK)/i.test(val) || /OK|verified|intact/i.test(val) && !/INVALID|MISSING|broken|FAIL/i.test(val);
+      return "<div>" + icon(ok ? "check" : "x") .replace('class="i', 'class="i ' + (ok ? "ok" : "no")) + "<b>" + r[1] + "</b><span title=\"" + esc(val) + "\">" + esc(plain(r[0], val, ok)) + "</span></div>";
+    }).join("");
+    const closed = /CLOSED|DISPUTED/.test(c.state);
+    return '<div class="verdict neat ' + cls + '"><span class="tag">' + esc(v) + '</span><div class="who2">' + who + "</div>" +
+      '<div class="figs"><div><b class="sounding">' + (best.z != null ? best.z.toFixed(1) + "σ" : "—") + "</b><small>best score</small></div>" +
+      "<div><b>" + (t.threshold || 6) + "σ</b><small>safety contour</small></div><div><b>" + margin + "</b><small>" + (single ? "no other candidate opened it" : "margin over runner-up") + "</small></div>" +
+      "<div><b>" + (t.null_max_abs_z != null ? t.null_max_abs_z.toFixed(1) + "σ" : "—") + "</b><small>noise ceiling</small></div>" +
+      "<div><b>" + (t.pages || "—") + "</b><small>pages scored</small></div></div></div>" +
+      (v === "ATTRIBUTED" ? '<p class="concl">A cryptographically verified association between the watermark in the leaked copy and the decryption event signed by ' + esc(id.name || best.recipient) + "'s own key. It is evidence for a board of inquiry, not physical proof against a person.</p>" : "") +
+      (rows ? '<div class="proof">' + rows + "</div>" : "") +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap"><a class="btn" target="_blank" rel="noopener" href="/api/case/report/pdf?case_id=' + encodeURIComponent(c.case_id) + "&token=" + encodeURIComponent(S.tok) + '">' + icon("download") + "Report PDF</a>" +
+      '<a class="btn" target="_blank" rel="noopener" href="/api/case/report/json?case_id=' + encodeURIComponent(c.case_id) + "&token=" + encodeURIComponent(S.tok) + '">' + icon("download") + "Evidence bundle (JSON)</a>" +
+      (closed ? "" : '<span style="flex:1"></span><button class="btn ghost" id="dispute">Mark disputed</button><button class="btn" id="closeC">' + icon("check") + "Close investigation</button>") + "</div>";
+  }
+  // proof-chain readings in plain words; the raw value stays in the tooltip and the JSON bundle
+  function plain(k, v, ok) {
+    let m;
+    if (k === "attestation_signature") return ok ? "Valid: the opening was signed with this officer's registered key" : "Invalid: the signature does not match the registered key";
+    if (k === "pn_commitment") return ok ? "The recovered mark matches the commitment recorded at opening" : v;
+    if (k === "chain") return (m = /\((\d+) rows\)/.exec(v)) && ok ? "Intact across all " + m[1] + " entries" : ok ? "Intact" : v;
+    if (k === "station_receipt") return (m = /(\d)\/(\d) station/.exec(v)) && ok ? "Time-stamped and co-signed by " + m[1] + " of " + m[2] + " station keys" : v;
+    if (k === "checkpoint") return (m = /sigs=(\d)/.exec(v)) && ok ? "Inside a checkpoint signed by " + m[1] + " authorities" : ok ? "Inside a signed checkpoint" : "Not covered by a signed checkpoint";
+    if (k === "escrow_releases") return ok ? "Key material released under two approvals, recorded on the ledger" : v;
+    return v;
+  }
+  function wireVerdict(c) {
+    const cl = $("#closeC"), dp = $("#dispute");
+    const close = (b, disputed) => TS.busy(b, async () => {
+      try { await TS.post("/api/case/close", auth({ case_id: c.case_id, by: S.me.user, disputed: disputed })); TS.toast(c.case_id + (disputed ? " marked disputed" : " closed"), "ok"); await loadCases(); caseList(); caseWork(); }
+      catch (e) { fail(e); }
+    });
+    if (cl) cl.addEventListener("click", () => close(cl, false));
+    if (dp) dp.addEventListener("click", () => close(dp, true));
+  }
+
+  // ================================================================ DOCUMENTS
+  async function vDocs() {
+    await loadStatus();
+    const docs = S.status.doc_list || [];
+    const copies = S.status.copies || [];
+    $("#view").innerHTML =
+      '<div class="vh"><div><h1>Documents</h1><p>Every sealed document and whom it is sealed for. Released copies expire after ' + Math.round((S.status.copy_ttl_seconds || 0) / 60) + " minutes.</p></div>" +
+      '<button class="btn" id="purge">' + icon("refresh") + "Retire expired copies</button></div>" +
+      '<div class="panel">' + (docs.length ? '<table class="t"><thead><tr><th>Document</th><th class="hide-s">Reference</th><th>Sealed for</th><th class="hide-s">Content hash</th></tr></thead><tbody>' +
+        docs.slice().reverse().map((d) => "<tr><td><b>" + esc(d.name) + '</b></td><td class="data hide-s">' + esc(d.doc_id) + "</td><td>" +
+          (d.wrapped.length ? d.wrapped.map((w) => '<span class="pill idle" style="margin:2px">' + esc(w) + "</span>").join("") : '<span class="muted">nobody yet</span>') +
+          '</td><td class="data muted hide-s">' + esc(d.doc_hash) + "</td></tr>").join("") + "</tbody></table>"
+        : '<div class="empty">' + icon("folder", "lg") + "<h3>No documents sealed yet</h3><p>Officers seal documents from the Officer station. They appear here with their recipients.</p></div>") + "</div>" +
+      '<div class="panel"><div class="panel-h"><h3>Released copies on this machine</h3><span class="muted">' + copies.length + "</span></div><div class=\"panel-b\">" +
+      (copies.length ? '<div style="display:flex;flex-wrap:wrap;gap:8px">' + copies.map((c) => '<span class="pill idle" style="text-transform:none;letter-spacing:0">' + esc(c) + "</span>").join("") + "</div>" : '<p class="muted">None. Each opening creates one; they are retired after the time limit.</p>') + "</div></div>";
+    $("#purge").addEventListener("click", (e) => TS.busy(e.currentTarget, async () => {
+      try { const r = await TS.post("/api/copies/purge", auth()); TS.toast("Retired " + r.purged + " expired cop" + (r.purged === 1 ? "y" : "ies"), "ok"); vDocs(); }
+      catch (err) { fail(err); }
+    }));
+  }
+
+  // ================================================================ LEDGER
+  function vLedger() {
+    $("#view").innerHTML =
+      '<div class="vh"><div><h1>Ledger</h1><p>Three node processes. An opening is released only when two of the three acknowledge it.</p></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="cp">' + icon("seal") + "Seal checkpoint</button><button class=\"btn\" id=\"cpx\">" + icon("download") + "Export checkpoint</button>" +
+      (S.demo ? '<button class="btn" id="drill">' + icon("heal") + "Recovery drill</button>" : "") + "</div></div>" +
+      '<div class="panel cluster" id="cluster"></div><div class="nodes" id="nodes"></div><div id="drillOut"></div>' +
+      '<div class="panel"><div class="panel-h"><h3>Recent entries</h3><button class="btn ghost sm" id="rf">' + icon("refresh") + "Refresh</button></div><div id=\"feed\"></div></div>";
+    ledgerNodes(); feed();
+    $("#rf").addEventListener("click", feed);
+    $("#cp").addEventListener("click", (e) => TS.busy(e.currentTarget, async () => {
+      const fd = new FormData(); fd.append("token", S.tok);
+      try { const r = await TS.form("/api/checkpoint", fd); TS.toast("Checkpoint sealed over " + (r.up_to_seq || "the") + " rows", "ok"); pollHealth(); feed(); } catch (err) { fail(err); }
+    }));
+    $("#cpx").addEventListener("click", (e) => TS.busy(e.currentTarget, async () => {
+      try { const r = await TS.post("/api/checkpoint/export", auth()); TS.toast("Checkpoint " + r.sequence + " exported with " + r.authority_signatures.length + " signatures", "ok"); feed(); } catch (err) { fail(err); }
+    }));
+    const dr = $("#drill");
+    if (dr) dr.addEventListener("click", () => TS.busy(dr, async () => {
+      try {
+        const r = await TS.post("/api/recovery/test", auth());
+        $("#drillOut").innerHTML = '<div class="panel panel-b"><h3>Recovery drill: ' + (r.ok ? '<span style="color:var(--green)">passed</span>' : '<span style="color:var(--red)">failed</span>') + "</h3>" +
+          (r.why ? '<p class="muted">' + esc(r.why) + "</p>" : "") + '<div class="drill">' + (r.steps || []).map((s) => {
+            const ok = s.ok != null ? s.ok : s.detected;
+            return "<div>" + icon(ok ? "check" : "x").replace('class="i', 'class="i ' + (ok ? "ok" : "no")) + "<span><b>" + esc(s.step) + "</b> <span class='muted'>" + esc(s.detail || "") + "</span></span></div>";
+          }).join("") + "</div></div>";
+        pollHealth(); feed();
+      } catch (err) { fail(err); }
+    }));
+  }
+  function ledgerNodes() {
+    const h = S.health || { nodes: {} };
+    if (!$("#cluster")) return;
+    $("#cluster").innerHTML =
+      "<div><b style='color:" + (h.quorum_ok ? "var(--green)" : "var(--red)") + "'>" + esc(h.write_state || "—") + "</b><small>writes</small></div>" +
+      "<div><b>" + (h.online != null ? h.online : "—") + " / 3</b><small>nodes answering</small></div>" +
+      "<div><b>" + (h.latest_seq != null ? h.latest_seq : "—") + "</b><small>latest entry</small></div>" +
+      "<div><b style='color:" + (h.checkpoint_sigs_ok ? "var(--green)" : "var(--red)") + "'>" + (h.checkpoint_sigs_ok ? "valid" : "invalid") + "</b><small>checkpoint signatures</small></div>";
+    $("#nodes").innerHTML = [0, 1, 2].map((i) => {
+      const n = h.nodes["node" + i] || {};
+      const state = n.online === false ? "off" : n.chain_ok === false ? "bad" : "on";
+      const label = state === "on" ? "Fl " + (i + 2) + "s · lit" : state === "off" ? "extinguished" : "fault";
+      return '<div class="panel node"><div class="h"><span class="light bigflare ' + state + '">' + TS.flare(58) + "</span><span><b>Node " + "ABC"[i] + "</b><small>" + label + "</small></span></div>" +
+        "<dl><dt>Entries</dt><dd>" + esc(n.rows) + "</dd><dt>Checkpoints</dt><dd>" + esc(n.checkpoints) + "</dd>" +
+        "<dt>Chain</dt><dd style='color:" + (n.chain_ok === true ? "var(--green)" : n.chain_ok === false ? "var(--red)" : "var(--ink-3)") + "'>" + (n.chain_ok === true ? "verified" : n.chain_ok === false ? esc(n.why || "broken") : "not checked") + "</dd>" +
+        (n.node_id ? "<dt>Identity</dt><dd class='data'>" + esc(n.node_id) + "</dd>" : "") + "</dl>" +
+        '<div class="acts">' + (n.online === false ? '<button class="btn sm" data-n="' + i + '" data-a="on">' + icon("power") + "Rejoin</button>" : '<button class="btn sm" data-n="' + i + '" data-a="off">' + icon("power") + "Take offline</button>") +
+        (n.chain_ok === false ? '<button class="btn sm primary" data-n="' + i + '" data-a="heal">' + icon("heal") + "Heal from majority</button>" : "") +
+        (S.demo ? '<button class="btn sm danger" data-n="' + i + '" data-a="kill">' + icon("x") + "Kill process</button><button class=\"btn sm\" data-n=\"" + i + '" data-a="restart">' + icon("refresh") + "Restart</button>" : "") + "</div></div>";
+    }).join("");
+    $$("#nodes [data-a]").forEach((b) => b.addEventListener("click", () => nodeAct(+b.dataset.n, b.dataset.a, b)));
+  }
+  function nodeAct(n, a, b) {
+    const call = { on: ["/api/node/state", { node: n, online: true }], off: ["/api/node/state", { node: n, online: false }], heal: ["/api/heal", { node: n }], kill: ["/api/node/kill", { node: n }], restart: ["/api/node/restart", { node: n }] }[a];
+    TS.busy(b, async () => {
+      try { const r = await TS.post(call[0], auth(call[1])); TS.toast(r.why || "done", r.ok === false ? "bad" : "ok"); }
+      catch (e) { fail(/not a spawned process/.test(e.message) ? new Error("This machine runs the ledger embedded; start with TRACESEAL_LEDGER=distributed to kill real processes.") : e); }
+      await pollHealth(); feed();
+    });
+  }
+  async function feed() {
+    if (!$("#feed")) return;
+    try {
+      const r = await TS.get("/api/rows", { limit: 30, token: S.tok });
+      const rows = r.rows || [];
+      $("#feed").innerHTML = rows.length ? '<table class="t feed"><thead><tr><th>#</th><th>Entry</th><th class="hide-s">When</th><th class="hide-s">Hash</th></tr></thead><tbody>' +
+        rows.map((x) => "<tr><td class='sounding'>" + esc(x.seq) + "</td><td>" + esc(String(x.type).replace(/_/g, " ").toLowerCase()) + "</td><td class='hide-s muted'>" + TS.ago(x.ts) + "</td><td class='data hide-s'>" + esc(String(x.h || "").slice(0, 16)) + "…</td></tr>").join("") + "</tbody></table>"
+        : '<div class="empty"><p>The ledger is empty. Entries appear as officers send and open documents.</p></div>';
+    } catch (e) { $("#feed").innerHTML = '<div class="empty"><p>' + esc(e.message) + "</p></div>"; }
+  }
+
+  let saved = "";
+  try { saved = sessionStorage.getItem("ts.auth") || ""; } catch (_) {}
+  if (saved) enter(saved);
+})();
 </script>
 </body>
 </html>

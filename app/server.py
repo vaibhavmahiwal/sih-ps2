@@ -37,6 +37,28 @@ def guard(token: str, permission: str) -> dict:
         raise HTTPException(403, str(e))
 
 
+def acting_as(ident: dict, rid: str, what: str) -> str:
+    """The officer an action runs AS must be the caller. Decrypting signs an
+    attestation with that officer's key, so letting any token name any rid
+    would let one account frame another. ADMIN (the documented single demo
+    operator driving the Lab) is the only exception."""
+    rid = (rid or "").strip().upper()
+    if ident["role"] != "ADMIN" and rid != ident["user"].upper():
+        raise HTTPException(403, f"{what} as {rid} refused: signed in as {ident['user']}")
+    return rid
+
+
+_RID_OK = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+
+
+def clean_rid(rid: str) -> str:
+    """Navy IDs become directory and file names: letters, digits, _ and - only."""
+    rid = (rid or "").strip().upper()[:16]
+    if not rid or not set(rid) <= _RID_OK:
+        raise HTTPException(400, "Navy ID may contain only letters, digits, _ and -")
+    return rid
+
+
 def ident_user(token: str) -> str:
     """Best-effort username from a valid token (for audit/custody labels)."""
     try:
@@ -114,15 +136,9 @@ class PolicyReq(BaseModel):
 
 class CaseCreateReq(BaseModel):
     token: str
-    investigator: str
+    investigator: str = ""  # ignored: the token names the investigator
     reason: str
     doc_id: Optional[str] = None
-
-
-class EvidenceReq(BaseModel):
-    token: str
-    case_id: str
-    uploader: str
 
 
 class CaseTraceReq(BaseModel):
@@ -137,20 +153,20 @@ class EscrowReqReq(BaseModel):
     case_id: str
     rid: str
     doc_id: str
-    requester: str
+    requester: str = ""  # ignored: the token names the requester
     reason: str
 
 
 class EscrowApproveReq(BaseModel):
     token: str
     request_id: str
-    authority_user: str
+    authority_user: str = ""  # ignored: the token names the approver
 
 
 class CloseReq(BaseModel):
     token: str
     case_id: str
-    by: str
+    by: str = ""  # ignored: the token names who closed it
     disputed: bool = False
 
 
@@ -273,7 +289,7 @@ def api_status():
 @app.post("/api/enroll")
 def api_enroll(req: EnrollReq):
     guard(req.token, "enroll")
-    return CORE.enroll(req.rid.strip().upper()[:16], req.password)
+    return CORE.enroll(clean_rid(req.rid), req.password)
 
 
 @app.post("/api/upload")
@@ -301,8 +317,9 @@ def api_distribute(req: DistReq):
 @app.post("/api/decrypt")
 def api_decrypt(req: DecryptReq):
     ident = guard(req.token, "decrypt")
+    rid = acting_as(ident, req.rid, "decrypt")
     try:
-        d = CORE.decrypt(req.doc_id, req.rid.strip().upper())
+        d = CORE.decrypt(req.doc_id, rid)
         if d.get("denied"):
             raise HTTPException(403, f"{d['code']}: {d['why']}")
         return d
@@ -371,8 +388,9 @@ def api_trace(req: TraceReq):
 # ------------------------------------------------------------------ cases (RBAC)
 @app.post("/api/case/create")
 def api_case_create(req: CaseCreateReq):
-    guard(req.token, "case_create")
-    return CORE.case_create(req.investigator, req.reason, req.doc_id)
+    ident = guard(req.token, "case_create")
+    # the investigator on record is the signed-in account, not a form field
+    return CORE.case_create(ident["user"], req.reason, req.doc_id)
 
 
 @app.get("/api/case/list")
@@ -393,13 +411,16 @@ def api_case_get(case_id: str, token: str):
 
 
 @app.post("/api/case/evidence")
-def api_case_evidence(req: EvidenceReq, file: UploadFile = File(...)):
-    ident = guard(req.token, "evidence_upload")
+def api_case_evidence(token: str = Form(...), case_id: str = Form(...),
+                      file: UploadFile = File(...)):
+    # multipart form fields: a JSON body model cannot be read from the same
+    # multipart request that carries the file.
+    ident = guard(token, "evidence_upload")
     data = file.file.read()
     if not data:
         raise HTTPException(400, "empty evidence file")
-    return CORE.evidence_upload(req.case_id, req.uploader or ident["user"],
-                                file.filename, data)
+    return CORE.evidence_upload(case_id, ident["user"],
+                                os.path.basename(file.filename or "evidence.pdf"), data)
 
 
 @app.post("/api/case/evidence/from-leak")
@@ -411,8 +432,7 @@ def api_case_evidence_from_leak(req: dict):
         raise HTTPException(404, "no such leak artifact")
     with open(path, "rb") as f:
         data = f.read()
-    return CORE.evidence_upload(req["case_id"],
-                                req.get("uploader") or ident["user"], leak, data)
+    return CORE.evidence_upload(req["case_id"], ident["user"], leak, data)
 
 
 @app.post("/api/case/trace")
@@ -455,23 +475,26 @@ def api_case_report_pdf(case_id: str, token: str):
 
 @app.post("/api/case/close")
 def api_case_close(req: CloseReq):
-    guard(req.token, "case_create")
-    return CORE.case_close(req.case_id, req.by, req.disputed)
+    ident = guard(req.token, "case_create")
+    return CORE.case_close(req.case_id, ident["user"], req.disputed)
 
 
 # ------------------------------------------------------------------ escrow board (RBAC)
 @app.post("/api/escrow/request")
 def api_escrow_request(req: EscrowReqReq):
-    guard(req.token, "case_create")
+    ident = guard(req.token, "case_create")
     return CORE.escrow_board.request(req.case_id, req.rid, req.doc_id,
-                                     req.requester, req.reason)
+                                     ident["user"], req.reason)
 
 
 @app.post("/api/escrow/approve")
 def api_escrow_approve(req: EscrowApproveReq):
-    guard(req.token, "escrow_approve")
+    # The approver IS the token holder. authority_user used to be a free
+    # form field, so one signed-in account could type two names and satisfy
+    # "2-of-3" alone. A second approval now needs a second sign-in.
+    ident = guard(req.token, "escrow_approve")
     try:
-        return CORE.escrow_board.approve(req.request_id, req.authority_user)
+        return CORE.escrow_board.approve(req.request_id, ident["user"])
     except (KeyError, ValueError) as e:
         raise HTTPException(400, str(e))
 
@@ -536,6 +559,21 @@ def api_officer_decrypt(req: dict):
         raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(409, f"decrypt failed ({e})")
+
+
+@app.get("/api/officer/directory")
+def api_officer_directory(token: str):
+    """Who an officer can send to: ACTIVE officers, Navy ID + name + rank
+    only (the public face of the identity store)."""
+    ident = guard(token, "send")
+    out = []
+    for o in CORE.officers.list():
+        nid = o.get("navy_id")
+        if nid == ident["user"] or o.get("computed_status") != "ACTIVE":
+            continue
+        out.append({"navy_id": nid, "name": o.get("name"),
+                    "rank": o.get("rank_or_designation")})
+    return {"officers": out}
 
 
 @app.get("/api/officer/profile")
@@ -834,25 +872,61 @@ def api_reports(token: str):
     return {"reports": CORE.cases.reports_list()}
 
 
+def _own_copy(token: str, name: str) -> str:
+    """Resolve a released copy the caller may see. Copies are named
+    {RID}_{DOC}_{session}.pdf; an officer reaches only their own. This used
+    to skip every check when no token was sent, so /api/status (public, lists
+    copy names) plus this route handed decrypted copies to anyone."""
+    if not token:
+        raise HTTPException(401, "sign in to open a released copy")
+    ident = guard(token, "decrypt")
+    name = os.path.basename(name)
+    if ident["role"] != "ADMIN" and \
+            not name.upper().startswith(ident["user"].upper() + "_"):
+        raise HTTPException(403, "this copy was released to another officer")
+    if not os.path.exists(os.path.join(USERS_DIR, name)):
+        raise HTTPException(404, "no such copy (it may have been retired, decrypt again)")
+    return name
+
+
 @app.get("/api/file/users/{name}")
 def api_user_file(name: str, token: str = ""):
     # Controlled-copy download = the EXPORT path: the document policy governs
     # it (export_allowed=False → 403). Leak artifacts (/api/file/leaks) are
     # evidence and stay available to investigators.
-    if token:
-        guard(token, "decrypt")
-    p = os.path.join(USERS_DIR, os.path.basename(name))
-    if not os.path.exists(p):
-        raise HTTPException(404, "no such file")
-    if token:
-        # recipient copies are saved as {RID}_{DOC}_{session}.pdf
-        for doc_id, meta in SYSTEM.documents.items():
-            if f"_{doc_id}_" in name:
-                pol = CORE.policies.get(doc_id)
-                if pol and not pol.get("export_allowed", False):
-                    raise HTTPException(403, f"EXPORT_DENIED_POLICY: {doc_id} "
-                                             "disables export (policy)")
+    p = os.path.join(USERS_DIR, _own_copy(token, name))
+    # recipient copies are saved as {RID}_{DOC}_{session}.pdf
+    for doc_id, meta in SYSTEM.documents.items():
+        if f"_{doc_id}_" in name:
+            pol = CORE.policies.get(doc_id)
+            if pol and not pol.get("export_allowed", False):
+                raise HTTPException(403, f"EXPORT_DENIED_POLICY: {doc_id} "
+                                         "disables export (policy)")
     return FileResponse(p, media_type="application/pdf")
+
+
+@app.get("/api/officer/view/{name}")
+def api_officer_view(name: str, token: str = ""):
+    """View-only reading of the caller's own released copy (page count).
+    Viewing is not export: pages come back as images for the in-app reader;
+    the PDF itself stays governed by the export policy above."""
+    p = os.path.join(USERS_DIR, _own_copy(token, name))
+    import fitz
+    with fitz.open(p) as d:
+        return {"pages": d.page_count, "name": os.path.basename(p)}
+
+
+@app.get("/api/officer/view/{name}/{page}.png")
+def api_officer_view_page(name: str, page: int, token: str = ""):
+    p = os.path.join(USERS_DIR, _own_copy(token, name))
+    import fitz
+    from fastapi.responses import Response
+    with fitz.open(p) as d:
+        if not 0 <= page < d.page_count:
+            raise HTTPException(404, "no such page")
+        png = d[page].get_pixmap(dpi=110).tobytes("png")
+    return Response(png, media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/file/leaks/{name}")
@@ -874,7 +948,9 @@ def api_leak_file(name: str, token: str = ""):
 
 @app.get("/api/file/reports/{name}")
 def api_report_file(name: str, token: str = ""):
-    guard(token, "report") if token else None
+    if not token:
+        raise HTTPException(401, "reports require login")
+    guard(token, "report")
     p = os.path.join(SYSTEM.root, "storage", "reports", os.path.basename(name))
     if not os.path.exists(p):
         raise HTTPException(404, "no such report")

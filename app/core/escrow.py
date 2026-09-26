@@ -121,12 +121,14 @@ class EscrowBoard:
         rec = self.requests.get(req_id)
         if not rec:
             return False
-        ok = 0
+        signers = set()
         binds = self._binds(rec)
         for a in rec["approvals"]:
             pk = self.authority.pks.get(a["id"])
-            if pk and ML_DSA_65.verify(pk, binds, base64.b64decode(a["sig"])):
-                ok += 1
+            if a["id"] not in signers and pk and \
+                    ML_DSA_65.verify(pk, binds, base64.b64decode(a["sig"])):
+                signers.add(a["id"])
+        ok = len(signers)
         return ok >= 2
 
     def mark_released(self, req_id: str) -> dict:

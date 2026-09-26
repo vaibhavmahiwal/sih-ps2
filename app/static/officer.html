@@ -3,129 +3,488 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>TraceSeal — Officer</title>
+<title>TraceSeal Officer</title>
+<link rel="icon" href="data:,"/>
+<link rel="stylesheet" href="/static/ts/chart.css"/>
 <style>
-  :root{--bg:#0a0f1c;--panel:#121a2e;--panel2:#17203a;--line:#22304f;
-        --ink:#e8eefc;--mut:#8fa3c8;--dim:#5c6f94;--cyan:#3fd0ff;
-        --green:#2fe6a0;--red:#ff5d7a;--amber:#ffc24b}
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
-       color:var(--ink);font:14px/1.5 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
-  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
-  header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
-    background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
-  header h1{font-size:15px;letter-spacing:.16em} header h1 b{color:var(--cyan)}
-  header .sub{color:var(--dim);font-size:10.5px}
-  main{max-width:900px;margin:0 auto;padding:18px 22px 60px}
-  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
-    border-radius:14px;padding:14px;margin-bottom:14px}
-  .card h2{font-size:11px;letter-spacing:.18em;color:var(--mut);text-transform:uppercase;margin-bottom:10px}
-  button{background:#16223f;color:var(--ink);border:1px solid #2c3e6b;border-radius:9px;
-    padding:8px 12px;font:inherit;font-size:12px;cursor:pointer}
-  button:hover{border-color:var(--cyan);color:var(--cyan)}
-  button.primary{background:linear-gradient(135deg,#0e4d66,#0a3450);border-color:#16657f}
-  input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
-    padding:8px 10px;font:inherit;font-size:12px;width:100%}
-  .row{display:flex;gap:8px;margin-top:8px} .row>*{flex:1}
-  .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:var(--mut)}
-  .kv b{color:var(--ink);font-weight:500}
-  .doc{border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px;background:#0d1426}
-  .hint{color:var(--dim);font-size:11px;margin-top:8px}
-  .log{background:#080d1a;border:1px solid var(--line);border-radius:10px;padding:10px;
-    min-height:80px;max-height:220px;overflow:auto;font-size:11px;color:#9fb4da}
-  a{color:var(--cyan)}
+  .app{display:grid;grid-template-rows:60px 1fr;height:100vh}
+  .body{display:grid;grid-template-columns:360px minmax(0,1fr);min-height:0}
+  .catalog{border-right:1.5px solid var(--ink);display:flex;flex-direction:column;min-height:0;background:var(--paper)}
+  .cat-h{padding:18px 18px 12px;display:grid;gap:14px}
+  .cat-h .top{display:flex;align-items:center;justify-content:space-between}
+  .cat-h h2{font-size:22px}
+  .seg{display:grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--ink);border-radius:var(--r);overflow:hidden}
+  .seg button{height:36px;border:0;background:#fff;font-weight:600;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}
+  .seg button+button{border-left:1.5px solid var(--ink)}
+  .seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+  .seg .n{font:600 12px/1 var(--f-ui);padding:3px 6px;border-radius:9px;background:var(--paper-2);color:var(--ink)}
+  .seg button[aria-pressed="true"] .n{background:#fff}
+  .list{flex:1;overflow:auto;padding:4px 10px 12px;display:grid;align-content:start;gap:2px}
+  .item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;text-align:left;
+    padding:12px 10px;border:1px solid transparent;border-radius:var(--r);background:transparent;cursor:pointer;width:100%}
+  .item:hover{background:var(--paper-2)}
+  .item[aria-current="true"]{background:var(--magenta-wash);border-color:#E8BCD6}
+  .item .ic{width:36px;height:44px;border:1.5px solid var(--ink);background:#fff;display:grid;place-items:center;position:relative}
+  .item .ic::after{content:"";position:absolute;top:-1.5px;right:-1.5px;border:6px solid;border-color:var(--paper) var(--paper) transparent transparent}
+  .item[aria-current="true"] .ic::after{border-color:var(--magenta-wash) var(--magenta-wash) transparent transparent}
+  .item .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item .mt{font-size:13px;color:var(--ink-3)}
+  .item .fresh{width:9px;height:9px;border-radius:50%;background:var(--magenta)}
+
+  .titleblock{margin:12px;padding:14px 16px 16px;border:1.5px solid var(--ink);background:#fff}
+  .titleblock .tb-h{display:flex;align-items:center;gap:12px;margin-bottom:10px;position:relative;z-index:1}
+  .titleblock .tb-h b{display:block;font:600 18px/1.1 var(--f-title);letter-spacing:.02em}
+  .titleblock .tb-h small{color:var(--ink-3);font-size:13px}
+  .titleblock dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:13.5px;position:relative;z-index:1}
+  .titleblock dt{color:var(--ink-3)}
+  .titleblock dd{text-align:right;font-weight:500}
+  .validity{height:4px;background:var(--paper-2);border-radius:2px;overflow:hidden;margin-top:10px;position:relative;z-index:1}
+  .validity i{display:block;height:100%;background:var(--green)}
+
+  .work{overflow:auto;min-height:0}
+  .work-in{max-width:1000px;padding:34px clamp(20px,4vw,48px) 64px;display:grid;gap:24px}
+  .dochead .from{color:var(--ink-3);font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .dochead h1{font-size:38px;margin:0 0 8px;overflow-wrap:anywhere}
+  .dochead .from{margin-bottom:12px}
+  .dochead .pills{display:flex;gap:8px;flex-wrap:wrap}
+
+  .open{padding:24px 24px 22px;display:grid;gap:22px}
+  .open .act{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  .open .act p{font-size:14.5px;color:var(--ink-2);flex:1;min-width:260px}
+  .open .failure{border:1.5px solid var(--red);background:var(--red-wash);color:var(--ink);padding:12px 14px;border-radius:var(--r);display:flex;gap:10px;font-size:15px}
+  .open .failure .i{color:var(--red)}
+
+  /* reader: view-only copy */
+  .reader{display:grid;gap:14px}
+  .seal-band{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border:1.5px solid var(--ink);background:#fff}
+  .seal-band .i{color:var(--green)}
+  .seal-band b{font-weight:600}
+  .seal-band .data{color:var(--ink-3)}
+  .seal-band .sp{flex:1}
+  .pages{display:grid;gap:18px;justify-items:center;padding:22px;background:var(--shoal);border:1px solid var(--shoal-2);
+    user-select:none;-webkit-user-select:none}
+  .page{position:relative;background:#fff;box-shadow:var(--shadow-lift);max-width:100%;overflow:hidden}
+  .page img{display:block;max-width:100%;height:auto;min-height:200px;min-width:260px;background:#fff}
+  .page .veil{position:absolute;inset:0;overflow:hidden;pointer-events:none;opacity:.07;
+    display:flex;flex-wrap:wrap;align-content:space-around;justify-content:space-around;transform:rotate(-24deg) scale(1.4)}
+  .page .veil span{font:700 18px/1 var(--f-title);letter-spacing:.2em;white-space:nowrap;padding:22px}
+  .page .pno{position:absolute;right:10px;bottom:8px;font:italic 400 12px/1 var(--f-ui);color:var(--ink-3)}
+  .fp{display:grid;grid-template-columns:1fr auto;gap:10px 16px;align-items:center;padding:14px 16px;border:1px solid var(--rule);background:#fff}
+  .fp canvas{width:100%;height:46px;display:block;border:1px solid var(--rule);grid-column:1/-1}
+  .fp .cover{grid-column:1/-1;height:46px;border:1px dashed var(--rule-2);display:grid;place-items:center;font:italic 400 14px/1 var(--f-ui);color:var(--ink-3);background:repeating-linear-gradient(45deg,var(--paper) 0 6px,var(--paper-2) 6px 12px)}
+  .fp p{font-size:13.5px;color:var(--ink-3)}
+
+  /* dispatch */
+  .drop{display:grid;place-items:center;gap:8px;text-align:center;padding:36px 20px;border:2px dashed var(--rule-2);
+    border-radius:var(--r);background:#fff;cursor:pointer;transition:border-color .15s,background .15s}
+  .drop:hover,.drop.over{border-color:var(--magenta);background:var(--magenta-wash)}
+  .drop .i{width:30px;height:30px;color:var(--magenta)}
+  .drop b{font-size:17px}
+  .drop small{color:var(--ink-3)}
+  .drop.has{border-style:solid;border-color:var(--ink)}
+  .who-list{display:grid;gap:2px;max-height:320px;overflow:auto;border:1px solid var(--rule);border-radius:var(--r);background:#fff;padding:4px}
+  .pick{display:grid;grid-template-columns:auto auto 1fr auto;gap:12px;align-items:center;padding:9px 10px;border-radius:var(--r);cursor:pointer}
+  .pick:hover{background:var(--paper-2)}
+  .pick input{width:18px;height:18px;accent-color:var(--magenta)}
+  .pick .av{width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font:600 12px/1 var(--f-title)}
+  .pick small{color:var(--ink-3);display:block;font-size:13px}
+  .pick:has(input:checked){background:var(--magenta-wash)}
+  .sent-ok{display:grid;gap:10px;padding:18px 20px;border:1.5px solid var(--green);background:var(--green-wash);border-radius:var(--r)}
+  .sent-ok h3{display:flex;gap:8px;align-items:center;color:var(--green)}
+
+  .welcome{position:relative;min-height:420px;display:grid;place-items:center;overflow:hidden}
+  .welcome svg.chartart{position:absolute;inset:6px;width:calc(100% - 12px);height:calc(100% - 12px);opacity:.9}
+  .welcome .card{position:relative;z-index:1;background:var(--paper);border:1.5px solid var(--ink);padding:24px 28px;max-width:440px;text-align:center;display:grid;gap:12px;justify-items:center;box-shadow:var(--shadow-lift)}
+
+  @media (max-width:900px){
+    .app{height:auto;min-height:100vh}
+    .body{grid-template-columns:minmax(0,1fr)}
+    .catalog{border-right:0;border-bottom:1.5px solid var(--ink)}
+    .list{max-height:320px}
+    .dochead h1{font-size:30px}
+    .passage{--legs:5}
+    .passage .wp .sub{display:none}
+    .who small{display:none}
+  }
 </style>
 </head>
 <body>
-<header>
-  <div class="logo">⛨</div>
-  <div><h1>TRACE<b>SEAL</b> · Officer</h1>
-  <div class="sub">Send and receive protected documents — nothing technical required</div></div>
-</header>
-<main>
-  <div class="card" id="loginCard">
-    <h2>Officer sign-in</h2>
-    <div class="row">
-      <input id="navy" placeholder="Navy ID (e.g. B)"/>
-      <input id="pw" type="password" placeholder="password"/>
-      <button class="primary" onclick="login()">Sign in</button>
-    </div>
-    <div class="hint">Your password unlocks your sealed signing keys on this device. The server never sees it.</div>
-  </div>
 
-  <div id="app" style="display:none">
-    <div class="card">
-      <h2>My profile</h2>
-      <div id="profile" class="kv" style="display:block"></div>
+<!-- sign-in -->
+<div class="gate" id="gate">
+  <div class="plate neat" id="gatePlate">
+    <div class="cartouche">
+      <div style="display:flex;align-items:center;justify-content:center;gap:10px"><span class="mk"></span><span class="t">TraceSeal</span></div>
+      <div class="s">Officer station</div>
+      <hr/>
+      <div class="n">Send, receive and open classified documents.</div>
     </div>
-    <div class="card">
-      <h2>Send classified document</h2>
-      <div class="row"><input type="file" id="pdffile" accept="application/pdf"/></div>
-      <div class="row"><input id="rcpts" placeholder="recipients, e.g. B,C"/></div>
-      <div class="row"><button class="primary" onclick="sendDoc()">Encrypt &amp; send</button></div>
-      <div class="hint">One encrypted file for everybody; each recipient gets their own sealed key package.</div>
-    </div>
-    <div class="card">
-      <h2>Received documents</h2>
-      <div id="recvList" class="hint">none yet</div>
-    </div>
-    <div class="card">
-      <h2>Sent documents</h2>
-      <div id="sentList" class="hint">none yet</div>
-    </div>
-    <div class="card"><h2>Messages</h2><div class="log" id="log"></div></div>
   </div>
-</main>
+  <div class="form">
+    <div>
+      <h1>Sign in</h1>
+      <p class="muted" style="margin-top:6px">Use the Navy ID and keystore password the Forensic Authority issued to you.</p>
+    </div>
+    <form id="loginForm" novalidate>
+      <label class="field"><span>Navy ID</span><input class="input data" id="navy" autocomplete="username" autocapitalize="characters" spellcheck="false" required/></label>
+      <label class="field"><span>Keystore password</span><input class="input" id="pw" type="password" autocomplete="current-password" required/></label>
+      <div class="err" id="loginErr" role="alert"></div>
+      <button class="btn primary lg" type="submit" id="loginBtn">Sign in</button>
+    </form>
+    <p class="hint">Your password unlocks your sealed signing keys. It is checked against the seal and never stored.</p>
+    <p class="demo"><a href="/">Back to overview</a> · No account yet? The Forensic Authority creates officers and issues their keys.</p>
+  </div>
+</div>
+
+<!-- signed in -->
+<div class="app" id="app" hidden>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="mk"></span><b>TRACESEAL</b><span>Officer</span></a>
+    <div class="spacer"></div>
+    <div class="who"><span class="av" id="avatar"></span><span><b id="whoName"></b><small id="whoMeta"></small></span></div>
+    <button class="btn ghost sm" id="signOut" title="Sign out"></button>
+  </header>
+  <div class="body">
+    <aside class="catalog" aria-label="Documents">
+      <div class="cat-h">
+        <div class="top"><h2>Documents</h2><button class="btn primary sm" id="newBtn"></button></div>
+        <div class="seg" role="group" aria-label="Show">
+          <button type="button" id="tabRecv" aria-pressed="true">Received <span class="n" id="nRecv">0</span></button>
+          <button type="button" id="tabSent" aria-pressed="false">Sent <span class="n" id="nSent">0</span></button>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="titleblock" id="titleblock"></div>
+    </aside>
+    <main class="work" id="work"><div class="work-in" id="workIn"></div></main>
+  </div>
+</div>
+
+<script src="/static/ts/chart.js"></script>
 <script>
-let TOK="";
-const $=id=>document.getElementById(id);
-function log(m){const d=document.createElement("div");d.textContent=`[${new Date().toLocaleTimeString()}] ${m}`;$("log").prepend(d);}
-async function login(){
-  const navy=$("navy").value.trim(), pw=$("pw").value;
-  if(!navy||!pw){log("enter Navy ID + password");return;}
-  const r=await fetch("/api/officer/login",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({navy_id:navy,password:pw})});
-  const j=await r.json();
-  if(!r.ok){log("sign-in refused: "+(j.detail||r.status));return;}
-  TOK=j.token; $("loginCard").style.display="none"; $("app").style.display="block";
-  log("signed in as "+j.user); profile(); refresh();
-}
-async function profile(){
-  const p=await fetch("/api/officer/profile?token="+encodeURIComponent(TOK)).then(r=>r.json());
-  $("profile").innerHTML=`<div class="kv"><span>Name</span><b>${p.name}</b></div>
-    <div class="kv"><span>Navy ID</span><b>${p.navy_id}</b></div>
-    <div class="kv"><span>Rank</span><b>${p.rank_or_designation}</b></div>
-    <div class="kv"><span>Status</span><b>${p.computed_status}</b></div>
-    <div class="kv"><span>Expires</span><b>${p.expires_human}</b></div>
-    <div class="kv"><span>Key</span><b>${p.key_id||"—"}</b></div>
-    <div class="kv"><span>Key fingerprint</span><b>${p.ml_dsa_pk_fp||"—"}</b></div>`;
-}
-async function refresh(){
-  const d=await fetch("/api/officer/received?token="+encodeURIComponent(TOK)).then(r=>r.json());
-  $("recvList").innerHTML=d.received.length?d.received.map(x=>
-    `<div class="doc"><b>${x.name}</b> · from ${x.from} · ${x.status}<br>
-     <button onclick="decrypt('${x.doc_id}')">Decrypt</button></div>`).join(""):"none yet";
-  $("sentList").innerHTML=d.sent.length?d.sent.map(x=>
-    `<div class="doc"><b>${x.name}</b> · to ${x.recipients} officer(s) · ${x.status}</div>`).join(""):"none yet";
-}
-async function sendDoc(){
-  const f=$("pdffile").files[0]; if(!f){log("choose a PDF first");return;}
-  const fd=new FormData(); fd.append("token",TOK); fd.append("name",f.name);
-  fd.append("recipients",$("rcpts").value); fd.append("file",f);
-  const r=await fetch("/api/officer/send",{method:"POST",body:fd});
-  const j=await r.json();
-  if(!r.ok){log("send refused: "+(j.detail||r.status));return;}
-  log(`sent ${f.name} → ${(j.sent_to||[]).join(",")||"nobody"} (${j.doc_id})`); refresh();
-}
-async function decrypt(doc){
-  log("decrypting — creating session fingerprint, signing, waiting for ledger…");
-  const r=await fetch("/api/officer/decrypt",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({token:TOK,doc_id:doc})});
-  const j=await r.json();
-  if(!r.ok){log("decrypt refused: "+(j.detail||r.status));return;}
-  log("released: "+j.saved_as+" — if this copy ever leaks, it traces back to this session.");
-  refresh();
-}
+(function () {
+  "use strict";
+  const { $, $$, esc, icon } = TS;
+  const S = { tok: "", me: null, tab: "received", recv: [], sent: [], sel: null, dir: [], opened: {} };
+
+  TS.$$(".mk").forEach((m) => (m.innerHTML = TS.mark(26)));
+  $("#gatePlate").insertAdjacentHTML("afterbegin", TS.harbour({ soundings: 60, compass: { x: 0.62, y: 0.74, r: 0.085 } }));
+  $("#newBtn").innerHTML = icon("plus") + "New dispatch";
+  $("#signOut").innerHTML = icon("out") + '<span class="sr-only">Sign out</span>';
+
+  // ---------------------------------------------------------------- session
+  function store(tok) { try { tok ? sessionStorage.setItem("ts.officer", tok) : sessionStorage.removeItem("ts.officer"); } catch (_) {} }
+  function restore() { try { return sessionStorage.getItem("ts.officer") || ""; } catch (_) { return ""; } }
+
+  $("#loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const navy = $("#navy").value.trim(), pw = $("#pw").value;
+    $("#loginErr").textContent = "";
+    $("#navy").removeAttribute("aria-invalid"); $("#pw").removeAttribute("aria-invalid");
+    if (!navy) { $("#navy").setAttribute("aria-invalid", "true"); $("#loginErr").textContent = "Enter your Navy ID."; return; }
+    if (!pw) { $("#pw").setAttribute("aria-invalid", "true"); $("#loginErr").textContent = "Enter your keystore password."; return; }
+    await TS.busy($("#loginBtn"), async () => {
+      try {
+        const j = await TS.post("/api/officer/login", { navy_id: navy, password: pw });
+        $("#pw").value = "";
+        await enter(j.token);
+      } catch (err) {
+        $("#loginErr").innerHTML = icon("alert") + "<span></span>";
+        $("#loginErr").lastChild.textContent = friendlyLogin(err.message);
+      }
+    });
+  });
+  function friendlyLogin(m) {
+    if (/bad credentials/i.test(m)) return "That password does not unlock this keystore.";
+    if (/not enrolled/i.test(m)) return "This Navy ID has no keys yet. Ask the Forensic Authority to issue them.";
+    if (/not a registered/i.test(m)) return "No officer is registered with that Navy ID.";
+    if (/REVOKED/i.test(m)) return "This account has been revoked. Contact the Forensic Authority.";
+    if (/EXPIRED/i.test(m)) return "This account has expired. Ask the Forensic Authority to renew it.";
+    return m;
+  }
+
+  async function enter(tok) {
+    S.tok = tok;
+    try { S.me = await TS.get("/api/officer/profile", { token: tok }); }
+    catch (e) { store(""); $("#gate").hidden = false; $("#app").hidden = true; return; }
+    store(tok);
+    $("#gate").hidden = true; $("#app").hidden = false;
+    $("#avatar").textContent = TS.initials(S.me.name);
+    $("#whoName").textContent = S.me.name;
+    $("#whoMeta").textContent = (S.me.rank_or_designation || "") + " · " + S.me.navy_id;
+    titleblock();
+    await refresh();
+    show(null);
+    TS.get("/api/officer/directory", { token: tok }).then((d) => (S.dir = d.officers || [])).catch(() => (S.dir = []));
+  }
+  $("#signOut").addEventListener("click", () => { store(""); location.reload(); });
+
+  function titleblock() {
+    const m = S.me;
+    const left = Math.max(0, (m.expires_at - Date.now() / 1000) / 86400);
+    const st = m.computed_status;
+    $("#titleblock").innerHTML =
+      '<div class="tb-h"><span class="who"><span class="av">' + esc(TS.initials(m.name)) + "</span></span><span><b>" + esc(m.name) +
+      "</b><small>" + esc(m.rank_or_designation || "") + "</small></span></div>" +
+      "<dl><dt>Navy ID</dt><dd class='data'>" + esc(m.navy_id) + "</dd>" +
+      "<dt>Status</dt><dd><span class='pill " + (st === "ACTIVE" ? "ok" : "bad") + "'>" + esc(st) + "</span></dd>" +
+      "<dt>Valid until</dt><dd>" + esc(m.expires_human) + "</dd>" +
+      "<dt>Signing key</dt><dd class='data' title='Public key fingerprint'>" + esc(m.ml_dsa_pk_fp || "—") + "</dd></dl>" +
+      '<div class="validity" title="' + Math.round(left) + ' days left"><i style="width:' + Math.min(100, (left / 365) * 100).toFixed(1) + '%"></i></div>';
+  }
+
+  // ---------------------------------------------------------------- catalogue
+  async function refresh() {
+    const d = await TS.get("/api/officer/received", { token: S.tok });
+    S.recv = (d.received || []).slice().sort((a, b) => (b.received_at || 0) - (a.received_at || 0));
+    S.sent = (d.sent || []).slice().reverse();
+    $("#nRecv").textContent = S.recv.length;
+    $("#nSent").textContent = S.sent.length;
+    list();
+  }
+  function setTab(t) {
+    S.tab = t;
+    $("#tabRecv").setAttribute("aria-pressed", t === "received");
+    $("#tabSent").setAttribute("aria-pressed", t === "sent");
+    list();
+  }
+  $("#tabRecv").addEventListener("click", () => setTab("received"));
+  $("#tabSent").addEventListener("click", () => setTab("sent"));
+
+  function list() {
+    const items = S.tab === "received" ? S.recv : S.sent;
+    if (!items.length) {
+      $("#list").innerHTML = '<div class="empty" style="padding:32px 12px">' + icon(S.tab === "received" ? "inbox" : "send", "lg") +
+        "<p>" + (S.tab === "received" ? "Nothing received yet. Documents sent to you appear here, ready to open." : "You have not sent anything. Use New dispatch to seal a PDF for other officers.") + "</p></div>";
+      return;
+    }
+    $("#list").innerHTML = items.map((x) => {
+      const cur = S.sel && S.sel.doc && S.sel.doc.doc_id === x.doc_id && S.sel.kind === S.tab;
+      const meta = S.tab === "received" ? "From " + esc(x.from) + " · " + TS.ago(x.received_at) : "Sealed for " + x.recipients + " officer" + (x.recipients === 1 ? "" : "s");
+      const tail = S.tab === "received" && !x.sessions ? '<span class="fresh" title="Not opened yet"></span>' : "";
+      return '<button class="item" data-id="' + esc(x.doc_id) + '" aria-current="' + cur + '"><span class="ic">' + icon("doc") +
+        '</span><span style="min-width:0"><span class="nm" style="display:block">' + esc(x.name) + '</span><span class="mt">' + meta + "</span></span>" + tail + "</button>";
+    }).join("");
+    $$(".item", $("#list")).forEach((b) => b.addEventListener("click", () => {
+      const src = S.tab === "received" ? S.recv : S.sent;
+      show({ kind: S.tab, doc: src.find((x) => x.doc_id === b.dataset.id) });
+    }));
+  }
+
+  // ---------------------------------------------------------------- workspace
+  function show(sel) {
+    S.sel = sel;
+    list();
+    const w = $("#workIn");
+    $("#work").scrollTop = 0;
+    if (sel === "new") return dispatch(w);
+    if (!sel) return welcome(w);
+    if (sel.kind === "sent") return sentView(w, sel.doc);
+    return recvView(w, sel.doc);
+  }
+  $("#newBtn").addEventListener("click", () => show("new"));
+
+  function welcome(w) {
+    const n = S.recv.filter((x) => !x.sessions).length;
+    w.innerHTML = '<div class="welcome neat">' + TS.harbour({ seed: 7, soundings: 50 }) +
+      '<div class="card"><h2>' + (n ? n + " document" + (n === 1 ? "" : "s") + " waiting" : "All clear") + "</h2>" +
+      "<p class='muted'>" + (n ? "Choose a received document on the left to open it. Opening creates a copy marked for you alone." : "Nothing new to open. Send a PDF to other officers with New dispatch.") + "</p>" +
+      '<button class="btn ' + (n ? "" : "primary") + '" id="wNew">' + icon("plus") + "New dispatch</button></div></div>";
+    $("#wNew").addEventListener("click", () => show("new"));
+  }
+
+  function sentView(w, d) {
+    w.innerHTML = '<div class="dochead"><h1>' + esc(d.name) + '</h1><div class="from">' + icon("send") + "Sent by you</div>" +
+      '<div class="pills"><span class="pill ok">' + esc(d.status) + '</span><span class="pill idle">' + d.recipients + " recipient" + (d.recipients === 1 ? "" : "s") + "</span></div></div>" +
+      '<div class="panel panel-b" style="display:grid;gap:12px"><h3>One ciphertext, sealed separately for each recipient</h3>' +
+      "<p class='muted'>Every recipient receives the same encrypted file and their own sealed key. Each time one of them opens it, the copy they see is marked for them and that opening is recorded on the ledger.</p>" +
+      "<p class='muted'>Reference <span class='data'>" + esc(d.doc_id) + "</span></p></div>";
+  }
+
+  const LEGS = [
+    { k: "unlock", nm: "Unlock", sub: "your sealed key" },
+    { k: "seal", nm: "Mark", sub: "invisible, yours alone" },
+    { k: "sign", nm: "Sign", sub: "with your key" },
+    { k: "ledger", nm: "Record", sub: "ledger acknowledges" },
+    { k: "eye", nm: "Open", sub: "view-only copy" },
+  ];
+  function passageHTML() {
+    return '<div class="passage" id="pass">' + LEGS.map((l, i) =>
+      '<div class="wp" data-i="' + i + '"><span class="pt">' + icon(l.k) + '</span><span class="nm">' + l.nm + '</span><span class="sub">' + l.sub + "</span></div>").join("") + "</div>";
+  }
+  function setLeg(i, state, sub) {
+    $$("#pass .wp").forEach((wp, k) => {
+      wp.classList.remove("run", "done", "fail");
+      if (k < i) wp.classList.add("done");
+      if (k === i) wp.classList.add(state);
+      if (state === "done" && k <= i) wp.classList.add("done");
+    });
+    if (sub != null) $$("#pass .wp")[i].querySelector(".sub").textContent = sub;
+  }
+
+  function recvView(w, d) {
+    const opened = S.opened[d.doc_id];
+    w.innerHTML = '<div class="dochead"><h1>' + esc(d.name) + '</h1><div class="from">' + icon("inbox") + "From <b>" + esc(d.from) + "</b> · received " + TS.ago(d.received_at) + "</div>" +
+      '<div class="pills"><span class="pill ' + (d.sessions ? "idle" : "info") + '">' + (d.sessions ? d.sessions + " opening" + (d.sessions === 1 ? "" : "s") : "Ready to open") + "</span></div></div>" +
+      '<section class="panel open" aria-label="Open document">' + passageHTML() +
+      '<div id="failBox"></div>' +
+      '<div class="act"><button class="btn primary lg" id="openBtn">' + icon("unlock") + (d.sessions ? "Open again" : "Open document") + "</button>" +
+      "<p>Opening creates a copy marked for you alone and records it on the ledger first. If that copy ever leaks, it traces back to this opening.</p></div></section>" +
+      '<div id="readerHost"></div>';
+    $("#openBtn").addEventListener("click", () => openDoc(d));
+    if (opened) { setLeg(4, "done"); reader(opened); }
+  }
+
+  async function openDoc(d) {
+    const btn = $("#openBtn");
+    $("#failBox").innerHTML = "";
+    $("#readerHost").innerHTML = "";
+    LEGS.forEach((l, i) => ($$("#pass .wp")[i].querySelector(".sub").textContent = l.sub));
+    let leg = 0, done = false;
+    setLeg(0, "run");
+    const tick = setInterval(() => { if (!done && leg < 3) setLeg(++leg, "run"); }, 650);
+    await TS.busy(btn, async () => {
+      try {
+        const r = await TS.post("/api/officer/decrypt", { token: S.tok, doc_id: d.doc_id });
+        done = true; clearInterval(tick);
+        for (; leg < 3; leg++) { setLeg(leg, "done"); await wait(160); }
+        const wm = r.watermark || {};
+        const m = /nodes \[?([\d, ]+)\]?/.exec(r.render_gate || "");
+        const seq = /seq (\d+)/.exec(r.render_gate || "");
+        const np = Array.isArray(wm.pages_marked) ? wm.pages_marked.length : wm.pages_marked;
+        setLeg(1, "done", np ? np + " page" + (np === 1 ? "" : "s") + " marked" : "every page marked");
+        setLeg(2, "done", "signed as " + S.me.navy_id);
+        setLeg(3, "done", m ? m[1].split(",").length + " of 3 nodes agreed" : "acknowledged");
+        await wait(200);
+        setLeg(4, "done", "released");
+        r._seq = seq ? seq[1] : null;
+        S.opened[d.doc_id] = r;
+        reader(r);
+        refresh();
+      } catch (err) {
+        done = true; clearInterval(tick);
+        const f = friendlyOpen(err);
+        setLeg(f.leg != null ? f.leg : leg, "fail", f.short);
+        $("#failBox").innerHTML = '<div class="failure" role="alert">' + icon("alert") + "<span></span></div>";
+        $("#failBox .failure span").textContent = f.long;
+      }
+    });
+  }
+  function friendlyOpen(err) {
+    const m = err.message || "";
+    if (/RENDER REFUSED|did not ACK/i.test(m)) return { leg: 3, short: "not recorded", long: "Fewer than two ledger nodes answered, so this opening could not be recorded. Nothing was released. Try again when the ledger is back." };
+    if (/REVOKED/.test(m)) return { leg: 0, short: "key revoked", long: "Your key has been revoked, so this document cannot be opened. Contact the Forensic Authority." };
+    if (/EXPIRED/.test(m)) return { leg: 0, short: "expired", long: /document/i.test(m) ? "This document's validity window has closed." : "Your account has expired. Ask the Forensic Authority to renew it." };
+    if (/MAX_SESSIONS/.test(m)) return { leg: 0, short: "limit reached", long: "You have used every opening this document allows." };
+    if (/NOT_ALLOWED/.test(m)) return { leg: 0, short: "not a recipient", long: "You are not on this document's recipient list." };
+    if (/decrypt failed|rotated/i.test(m)) return { leg: 0, short: "key changed", long: "Your keys changed after this was sent, so the old seal no longer opens. Ask the sender to dispatch it again." };
+    return { leg: null, short: "stopped", long: m };
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function reader(r) {
+    const host = $("#readerHost");
+    if (!host) return;
+    let info;
+    try { info = await TS.get("/api/officer/view/" + encodeURIComponent(r.saved_as), { token: S.tok }); }
+    catch (e) { host.innerHTML = '<div class="failure open" role="alert">' + icon("alert") + "<span>" + esc(e.message) + "</span></div>"; return; }
+    const sid = (r.session_id || "").slice(0, 8);
+    const veil = Array.from({ length: 24 }, () => "<span>" + esc(S.me.name) + " · " + esc(S.me.navy_id) + "</span>").join("");
+    host.innerHTML = '<section class="reader" aria-label="Your copy">' +
+      '<div class="seal-band">' + icon("check", "lg") + "<span><b>Released to you</b> after the ledger recorded this opening" + (r._seq ? " (entry " + esc(r._seq) + ")" : "") + '.</span><span class="sp"></span><span class="data">session ' + esc(sid) + "</span></div>" +
+      '<div class="pages" id="pages"></div>' +
+      '<div class="fp"><div><b>This copy carries an invisible mark</b><p>Unique to you and to this opening. It cannot be seen on the page; the picture below is only an illustration drawn from your session number.</p></div>' +
+      '<button class="btn sm" id="reveal" aria-pressed="false">' + icon("eye") + "Reveal illustration</button>" +
+      '<div class="cover" id="fpCover">hidden</div><canvas id="fpCanvas" hidden></canvas></div></section>';
+    const pages = $("#pages");
+    for (let i = 0; i < info.pages; i++) {
+      const pg = document.createElement("div");
+      pg.className = "page";
+      pg.innerHTML = '<img alt="Page ' + (i + 1) + ' of ' + info.pages + '" loading="lazy" draggable="false"/><div class="veil" aria-hidden="true">' + veil + '</div><span class="pno">' + (i + 1) + " / " + info.pages + "</span>";
+      pg.querySelector("img").src = "/api/officer/view/" + encodeURIComponent(r.saved_as) + "/" + i + ".png?token=" + encodeURIComponent(S.tok);
+      pg.addEventListener("contextmenu", (e) => e.preventDefault());
+      pages.appendChild(pg);
+    }
+    $("#reveal").addEventListener("click", (e) => {
+      const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+      e.currentTarget.setAttribute("aria-pressed", on);
+      e.currentTarget.innerHTML = icon("eye") + (on ? "Hide illustration" : "Reveal illustration");
+      $("#fpCover").hidden = on; $("#fpCanvas").hidden = !on;
+      if (on) TS.fingerprint($("#fpCanvas"), r.session_id || "");
+    });
+    host.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ---------------------------------------------------------------- dispatch
+  function dispatch(w) {
+    const dir = S.dir;
+    w.innerHTML = '<div class="dochead"><h1>New dispatch</h1><div class="from">Seal a PDF for other officers. Each recipient gets their own sealed key.</div></div>' +
+      '<form class="panel panel-b" id="sendForm" style="display:grid;gap:22px" novalidate>' +
+      '<label class="drop" id="drop"><input type="file" id="file" accept="application/pdf" class="sr-only"/>' + icon("upload") +
+      '<b id="dropT">Choose a PDF or drop it here</b><small id="dropS">Only PDF documents are accepted</small></label>' +
+      '<div class="field"><span>Recipients</span>' +
+      (dir.length
+        ? '<input class="input" id="q" placeholder="Filter by name, rank or Navy ID" autocomplete="off"/><div class="who-list" id="who">' +
+          dir.map((o) => '<label class="pick" data-s="' + esc((o.name + " " + o.rank + " " + o.navy_id).toLowerCase()) + '"><input type="checkbox" value="' + esc(o.navy_id) +
+            '"/><span class="av">' + esc(TS.initials(o.name)) + "</span><span><b>" + esc(o.name) + "</b><small>" + esc(o.rank || "") + "</small></span><span class='data muted'>" + esc(o.navy_id) + "</span></label>").join("") + "</div>"
+        : '<input class="input data" id="rcpts" placeholder="Navy IDs, separated by commas"/><small class="muted">No other active officers are listed yet; type Navy IDs directly.</small>') +
+      "</div>" +
+      '<div class="err" id="sendErr" role="alert"></div>' +
+      '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><button class="btn primary lg" id="sendBtn" type="submit">' + icon("lock") + 'Seal and send</button><span class="muted" id="sumr" style="font-size:14px">No recipients chosen</span></div>' +
+      '</form><div id="sendRes"></div>';
+    const file = $("#file"), drop = $("#drop");
+    const setFile = (f) => {
+      if (!f) return;
+      const dt = new DataTransfer(); dt.items.add(f); file.files = dt.files;
+      drop.classList.add("has");
+      $("#dropT").textContent = f.name;
+      $("#dropS").textContent = (f.size / 1024).toFixed(0) + " KB · click to choose another";
+    };
+    file.addEventListener("change", () => setFile(file.files[0]));
+    ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+    drop.addEventListener("drop", (e) => setFile(e.dataTransfer.files[0]));
+    const chosen = () => dir.length ? $$("#who input:checked").map((c) => c.value)
+      : ($("#rcpts").value || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+    const sum = () => { const c = chosen(); $("#sumr").textContent = c.length ? "Sealing for " + c.join(", ") : "No recipients chosen"; };
+    if (dir.length) {
+      $("#who").addEventListener("change", sum);
+      $("#q").addEventListener("input", (e) => {
+        const q = e.target.value.toLowerCase();
+        $$("#who .pick").forEach((p) => (p.hidden = q && !p.dataset.s.includes(q)));
+      });
+    } else $("#rcpts").addEventListener("input", sum);
+
+    $("#sendForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = file.files[0], to = chosen();
+      $("#sendErr").textContent = "";
+      if (!f) { $("#sendErr").textContent = "Choose a PDF to send."; return; }
+      if (!to.length) { $("#sendErr").textContent = "Choose at least one recipient."; return; }
+      const fd = new FormData();
+      fd.append("token", S.tok); fd.append("name", f.name); fd.append("recipients", to.join(",")); fd.append("file", f);
+      await TS.busy($("#sendBtn"), async () => {
+        try {
+          const j = await TS.form("/api/officer/send", fd);
+          const got = j.sent_to || [];
+          $("#sendForm").hidden = true;
+          $("#sendRes").innerHTML = '<div class="sent-ok"><h3>' + icon("check") + "Sealed and sent</h3><p><b>" + esc(f.name) + "</b> is sealed for " +
+            (got.length ? esc(got.join(", ")) : "nobody") + ". Each recipient's copy will be marked for them when they open it.</p>" +
+            '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn sm" id="again">' + icon("plus") + "Send another</button></div></div>";
+          $("#again").addEventListener("click", () => show("new"));
+          TS.toast("Sealed for " + (got.join(", ") || "nobody"), "ok");
+          await refresh();
+        } catch (err) {
+          $("#sendErr").innerHTML = icon("alert") + "<span></span>";
+          $("#sendErr").lastChild.textContent = /only PDF/.test(err.message) ? "That file is not a PDF." : err.message;
+        }
+      });
+    });
+  }
+
+  const saved = restore();
+  if (saved) enter(saved);
+})();
 </script>
 </body>
 </html>

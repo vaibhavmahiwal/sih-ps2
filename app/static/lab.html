@@ -360,7 +360,8 @@
     </div>
     <div class="row">
       <input id="escReqId" placeholder="ESC-xxx"/>
-      <input id="escUser" placeholder="authority user" value="authority"/>
+      <input id="escUser" placeholder="approver username" value="authority"/>
+      <input id="escPass" type="password" placeholder="approver password"/>
       <button onclick="escApprove()">Approve (2 needed)</button>
     </div>
     <div class="row"><button class="primary" onclick="caseTrace()">Run gated trace</button></div>
@@ -720,8 +721,23 @@ async function escReq(){
   $("escReqId").value=r.request_id; log(`✓ escrow ${r.request_id} PENDING — need 2 authority approvals`, "c"); caseRefresh();
 }
 async function escApprove(){
-  const r = await api("/api/escrow/approve",{request_id:$("escReqId").value, authority_user:$("escUser").value||"authority"});
-  log(`✓ approval by ${$("escUser").value} → ${r.status}`, "g"); caseRefresh();
+  // the approver is whoever holds the token: each approval needs that
+  // authority's own sign-in (empty password = approve as the current user)
+  const u=$("escUser").value.trim(), p=$("escPass").value;
+  let tok=TOK;
+  if(p){
+    const l=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({username:u,password:p})});
+    const lj=await l.json();
+    if(!l.ok){ log(`✗ approver sign-in refused: ${lj.detail||l.status}`, "r"); return; }
+    tok=lj.token;
+  }
+  const r=await fetch("/api/escrow/approve",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({request_id:$("escReqId").value, token:tok})});
+  const j=await r.json();
+  if(!r.ok){ log(`✗ approval refused: ${j.detail||r.status}`, "r"); return; }
+  $("escPass").value="";
+  log(`✓ approval by ${p?u:(ME||{}).user} → ${j.status}`, "g"); caseRefresh();
 }
 async function caseTrace(){
   const id=$("caseSel").value; if(!id) return;

@@ -480,7 +480,7 @@ class TraceSealCore:
         doc_id, sess = t.get("doc_id"), (best.get("session") or "")
         if not doc_id or not sess:
             return None
-        for r in self.sys.ledger.nodes[0].rows:
+        for r in self.sys.ledger.primary.rows:
             if r["type"] != "station_receipt":
                 continue
             try:
@@ -510,7 +510,7 @@ class TraceSealCore:
             per.setdefault(rid, {"documents": set(), "sessions": 0})
             per[rid]["documents"].add(doc_id)
             per[rid]["sessions"] += len(sess)
-        traces = [json.loads(r["payload"]) for r in self.sys.ledger.nodes[0].rows
+        traces = [json.loads(r["payload"]) for r in self.sys.ledger.primary.rows
                   if r["type"] == "trace"]
         flags = {}
         for t in traces:
@@ -650,7 +650,7 @@ class TraceSealCore:
     def perf(self) -> dict:
         base = perf_benchmarks()
         # trace timing from the most recent trace row if present
-        traces = [r for r in self.sys.ledger.nodes[0].rows if r["type"] == "trace"]
+        traces = [r for r in self.sys.ledger.primary.rows if r["type"] == "trace"]
         base["documents"] = len(self.sys.documents)
         base["pages_processed"] = sum(m.get("pages", 0) for m in self.sys.documents.values())
         base["traces_run"] = len(traces)
