@@ -41,6 +41,27 @@ def test_two_sessions_distinct(sys_tmp, demo_pdf):
     r2 = sys_tmp.decrypt_and_mark(doc, "B")
     assert r1["session_id"] != r2["session_id"]
     assert len(sys_tmp.sessions[(doc, "B")]) == 2
+    # §53 session records carry status + attestation + authoritative time
+    s = sys_tmp.sessions[(doc, "B")][0]
+    assert s["status"] == "CLOSED" and "attestation_seq" in s \
+        and "authoritative_ts" in s
+
+
+def test_verification_failed_on_broken_proof(sys_tmp, demo_pdf):
+    """PROMPT_SIH §77: high z-score + INVALID proof → VERIFICATION_FAILED,
+    never ATTRIBUTED."""
+    import os
+    doc = _setup(sys_tmp, demo_pdf)
+    r = sys_tmp.decrypt_and_mark(doc, "B")
+    # break the proof: swap the registered public key (forged identity)
+    from dilithium_py.ml_dsa import ML_DSA_65
+    rogue_pk, _ = ML_DSA_65.keygen()
+    sys_tmp.authority.registry["B"]["pk"] = rogue_pk
+    leak = sys_tmp.simulate_leak(f"{sys_tmp.users_dir}/{r['saved_as']}", "jpeg30")
+    with open(leak, "rb") as f:
+        t = sys_tmp.trace_leak(f.read(), case_id="T-VF")
+    assert t["verdict"] == "VERIFICATION_FAILED"
+    assert t["proof_chain"]["attestation_signature"] == "INVALID"
 
 
 def test_canonical_lifecycle_rows(sys_tmp, demo_pdf):

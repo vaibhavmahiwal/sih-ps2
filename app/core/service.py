@@ -253,7 +253,9 @@ class TraceSealSystem:
             "name": name, "doc_hash": doc_hash.hex(), "pages": len(fitz.open(stream=pdf_bytes, filetype="pdf")),
             "wrapped": {},
             "sender": sender,  # officer navy_id that sent it (§14; None = legacy)
-            "distributions": {},  # rid -> {sender, at, seq} (§17 inbox source)
+            "created_at": time.time(),  # §53 document metadata
+            "created_by": sender,
+            "distributions": {},  # rid -> {sender, at, seq, status} (§17 inbox source)
         }
         self._save_state()
         self.ledger.append("publish", {"doc_id": doc_id, "name": name, "doc_hash": doc_hash.hex()})
@@ -309,7 +311,7 @@ class TraceSealSystem:
         dist = self.documents[doc_id].setdefault("distributions", {})
         if rid not in dist:
             dist[rid] = {"sender": self.documents[doc_id].get("sender"),
-                         "at": time.time(), "seq": None}
+                         "at": time.time(), "seq": None, "status": "DISTRIBUTED"}
         # improvement #1b: the DEK-SEAL secret rides in the same escrow (extra
         # shares) — losing ALL authority state still allows 2-of-3 recovery of
         # the DEK seal for exactly this doc, by the same threshold policy.
@@ -344,6 +346,9 @@ class TraceSealSystem:
             wrapped = self.documents[doc_id]["wrapped"][rid]
         except KeyError:
             raise KeyError(f"not distributed: {doc_id} → {rid}")
+        # DECRYPTION_REQUESTED (§41): the attempt itself is audit history,
+        # before any crypto runs.
+        self.ledger.append("DECRYPTION_REQUESTED", {"doc_id": doc_id, "rid": rid})
         meta = self.documents[doc_id]
         doc_hash = bytes.fromhex(meta["doc_hash"])
         with open(os.path.join(self.docs_dir, f"{doc_id}.ct"), "rb") as f:
@@ -383,11 +388,19 @@ class TraceSealSystem:
                                                "seq": res["seq"], "sigs": receipt_sigs})
 
         self.sessions.setdefault((doc_id, rid), []).append(
-            {"session_id": session_id.hex(), "pn_commit": commit.hex(), "seq": res["seq"]})
+            {"session_id": session_id.hex(), "pn_commit": commit.hex(),
+             "seq": res["seq"], "status": "CLOSED",
+             "attestation_seq": res["seq"],
+             "authoritative_ts": res["row"]["ts"]})
         self._save_state()
         out_name = f"{rid}_{doc_id}_{session_id.hex()[:8]}.pdf"
-        with open(os.path.join(self.users_dir, out_name), "wb") as f:
+        out_path = os.path.join(self.users_dir, out_name)
+        with open(out_path, "wb") as f:
             f.write(marked)
+        try:
+            os.chmod(out_path, 0o600)  # §42: released copies are not world-readable
+        except Exception:
+            pass
         # the copy is RELEASED only now (render gate held it until ledger ACK):
         # this row is the canonical DECRYPTION_RELEASED event (§55).
         self.ledger.append("DECRYPTION_RELEASED", {
@@ -581,6 +594,24 @@ class TraceSealSystem:
                      "checkpoint_note": checkpoint_note or "coverage pre-existed",
                      "margin": f"top z={best['best']['z']} runner-up={best.get('runner_up_z')} "
                                f"null_max={best.get('null_max_abs_z')}"}
+            # §77: a high z-score alone never attributes. If ANY proof layer
+            # fails (bad signature, broken chain, bad receipt, no checkpoint
+            # coverage), downgrade to VERIFICATION_FAILED — distinct from a
+            # merely weak match (UNATTRIBUTED).
+            failures = []
+            if not sig_ok:
+                failures.append("attestation signature INVALID")
+            if not chain.get("ok"):
+                failures.append("ledger chain broken")
+            if not receipt_ok:
+                failures.append("station receipt invalid")
+            if not cp_ok:
+                failures.append("no checkpoint coverage")
+            if failures:
+                best = dict(best, verdict="VERIFICATION_FAILED",
+                            verification_failures=failures)
+                proof["verification"] = ("FAILED — " + "; ".join(failures) +
+                                         " (high watermark score, proof invalid)")
         self.ledger.append("trace", {"case": case_id, "verdict": best["verdict"],
                                      "best": best.get("best"), "doc_id": best.get("doc_id")})
         return {"case_id": case_id, **best, "proof_chain": proof}

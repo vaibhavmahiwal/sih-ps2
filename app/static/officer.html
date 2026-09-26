@@ -97,7 +97,8 @@ async function profile(){
     <div class="kv"><span>Rank</span><b>${p.rank_or_designation}</b></div>
     <div class="kv"><span>Status</span><b>${p.computed_status}</b></div>
     <div class="kv"><span>Expires</span><b>${p.expires_human}</b></div>
-    <div class="kv"><span>Key</span><b>${p.key_id||"—"}</b></div>`;
+    <div class="kv"><span>Key</span><b>${p.key_id||"—"}</b></div>
+    <div class="kv"><span>Key fingerprint</span><b>${p.ml_dsa_pk_fp||"—"}</b></div>`;
 }
 async function refresh(){
   const d=await fetch("/api/officer/received?token="+encodeURIComponent(TOK)).then(r=>r.json());

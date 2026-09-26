@@ -165,11 +165,17 @@ class OfficerStore:
 
     def view(self, navy_id: str) -> dict:
         """Public profile: never private keys (there are none here by design)."""
+        import hashlib as _hl
         rec = self._get(navy_id)
         v = dict(rec)
         v["computed_status"] = self.status_of(navy_id)
         v["expires_human"] = time.strftime("%d %b %Y",
                                            time.localtime(rec["expires_at"]))
+        try:
+            v["ml_dsa_pk_fp"] = _hl.sha256(
+                base64.b64decode(rec["ml_dsa_public_key"])).hexdigest()[:16] + "…"
+        except Exception:
+            v["ml_dsa_pk_fp"] = None
         return v
 
     def list(self) -> list:
