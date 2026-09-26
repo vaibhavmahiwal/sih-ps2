@@ -227,7 +227,8 @@ class TraceSealSystem:
         return {"rid": rid, "status": f"enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated){note}"}
 
     # ------------------------------------------------------------ R4/R7: publish + distribute
-    def upload_document(self, name: str, pdf_bytes: bytes) -> dict:
+    def upload_document(self, name: str, pdf_bytes: bytes,
+                      sender: str = None) -> dict:
         doc_id = "DOC-" + secrets.token_hex(3).upper()
         doc_hash = SHA256(pdf_bytes)
         dek = secrets.token_bytes(32)
@@ -251,6 +252,8 @@ class TraceSealSystem:
         self.documents[doc_id] = {
             "name": name, "doc_hash": doc_hash.hex(), "pages": len(fitz.open(stream=pdf_bytes, filetype="pdf")),
             "wrapped": {},
+            "sender": sender,  # officer navy_id that sent it (§14; None = legacy)
+            "distributions": {},  # rid -> {sender, at, seq} (§17 inbox source)
         }
         self._save_state()
         self.ledger.append("publish", {"doc_id": doc_id, "name": name, "doc_hash": doc_hash.hex()})
@@ -299,15 +302,25 @@ class TraceSealSystem:
             "kem_ct": b64(ct),      # 1088-byte ML-KEM-768 ciphertext for this recipient
             "dek_wrap": wrap.hex(), # DEK wrapped (XOR) with HKDF(ss_i)
         }
+        # distribution record (§17 inbox source): who sent what to whom, when.
+        # Sender attribution: meta["sender"] set at publish; per-recipient send
+        # events stay individually addressable without exposing the full
+        # recipient list to every recipient (see inbox()).
+        dist = self.documents[doc_id].setdefault("distributions", {})
+        if rid not in dist:
+            dist[rid] = {"sender": self.documents[doc_id].get("sender"),
+                         "at": time.time(), "seq": None}
         # improvement #1b: the DEK-SEAL secret rides in the same escrow (extra
         # shares) — losing ALL authority state still allows 2-of-3 recovery of
         # the DEK seal for exactly this doc, by the same threshold policy.
         self.authority.escrow_ss(rid, ss, self.authority.registry[rid]["ek"], None,
                                  doc_id, ss_extra=ss_a)
         self._save_state()
-        self.ledger.append("distribute", {"doc_id": doc_id, "rid": rid,
-                                          "escrow": "2-of-3 sealed",
-                                          "dek_at_rest": "ML-KEM-sealed"})
+        res_d = self.ledger.append("distribute", {"doc_id": doc_id, "rid": rid,
+                                                  "escrow": "2-of-3 sealed",
+                                                  "dek_at_rest": "ML-KEM-sealed"})
+        dist[rid]["seq"] = res_d["seq"]
+        self._save_state()
         return {"doc_id": doc_id, "rid": rid, "ml_kem": "ML-KEM-768 encaps",
                 "escrow": "ss + DEK-seal sealed under 2-of-3 authority shares",
                 "dek": "wrapped with HKDF(ss_i) (envelope); at-rest seal: authority ML-KEM"}
