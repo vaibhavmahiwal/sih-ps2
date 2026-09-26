@@ -34,10 +34,11 @@ def test_no_authority_module_touches_client_keys():
             for m in re.finditer(pat, src):
                 line = src[max(0, m.start() - 80):m.end() + 80]
                 # allow: comments/docs mentioning the rule, keystore sealed blobs,
-                # the AUTHORITY's own signing keys (aid/AUT tuples — not officer keys),
-                # test helpers, migration notes
+                # the AUTHORITY's own signing keys (aid/AUT tuples, d["id"] key
+                # records — not officer keys), test helpers, migration notes
                 if any(k in line for k in ("#", "0600", "keystore", "sealed",
                                            "authority.keys", "aid", "AUT",
+                                           'd["id"]',
                                            "keys.json\"), \"w\"", "PRIVATE",
                                            "ownership", "§9", "never",
                                            "migrat", "officer-owned")):

@@ -113,19 +113,29 @@ class TraceSealSystem:
         self.ledger.authority = self.authority
 
     # ------------------------------------------------------------ persistence
+    def _authority_dir(self):
+        return os.path.join(self.storage, "authority")
+
     def _authority_path(self):
+        # legacy single file (migration source only — see _load_state)
         return os.path.join(self.storage, "authority.json")
 
     def _load_state(self):
-        # authority keys + escrow + registry (0600). Fresh boot without this file
-        # previously lost all escrow — restarts broke tracing. Now persisted.
-        ap = self._authority_path()
-        if os.path.exists(ap):
-            try:
-                with open(ap) as f:
-                    self.authority = Authority.from_dict(json.load(f))
-            except Exception:
-                pass  # corrupt -> keep fresh authority, docs still load
+        # authority keys + escrow + registry. Preferred: split files
+        # authority/AUT{1,2,3}.json + meta.json (§31, separate key files so
+        # the three authorities CAN live on separate hardware). Falls back to
+        # the legacy single authority.json (migrated to split on next save).
+        loaded = Authority.load_split(self._authority_dir())
+        if loaded is not None:
+            self.authority = loaded
+        else:
+            ap = self._authority_path()
+            if os.path.exists(ap):
+                try:
+                    with open(ap) as f:
+                        self.authority = Authority.from_dict(json.load(f))
+                except Exception:
+                    pass  # corrupt -> keep fresh authority, docs still load
         idx = os.path.join(self.docs_dir, "index.json")
         if os.path.exists(idx):
             with open(idx) as f:
@@ -164,11 +174,12 @@ class TraceSealSystem:
         raw = {f"{k[0]}||{k[1]}": v for k, v in self.sessions.items()}
         _atomic_json(os.path.join(self.docs_dir, "sessions.json"), raw)
         _atomic_json(os.path.join(self.docs_dir, "dek_seals.json"), self.dek_seals)
-        # persist authority (keys + escrow + registry) — restart-safe tracing.
-        ap = self._authority_path()
-        _atomic_json(ap, self.authority.to_dict())
+        # persist authority split (§31) — restart-safe tracing.
+        self.authority.save_split(self._authority_dir())
         try:
-            os.chmod(ap, 0o600)
+            legacy = self._authority_path()
+            if os.path.exists(legacy):
+                os.remove(legacy)  # migrated: single file no longer source
         except Exception:
             pass
         # keep ledger seq in sync with the max committed row (not a counter that
