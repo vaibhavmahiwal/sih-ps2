@@ -375,6 +375,11 @@ class TraceSealSystem:
         out_name = f"{rid}_{doc_id}_{session_id.hex()[:8]}.pdf"
         with open(os.path.join(self.users_dir, out_name), "wb") as f:
             f.write(marked)
+        # the copy is RELEASED only now (render gate held it until ledger ACK):
+        # this row is the canonical DECRYPTION_RELEASED event (§55).
+        self.ledger.append("DECRYPTION_RELEASED", {
+            "doc_id": doc_id, "rid": rid, "session_id": session_id.hex(),
+            "attest_seq": res["seq"], "saved_as": out_name})
         return {
             "rid": rid, "doc_id": doc_id, "session_id": session_id.hex(),
             "pn_commit": commit.hex()[:16] + "…",
@@ -400,6 +405,8 @@ class TraceSealSystem:
         """
         case_id = case_id or "CASE-" + secrets.token_hex(3).upper()
         doc_ids = [doc_id] if doc_id else list(self.documents)
+        self.ledger.append("TRACE_STARTED", {"case": case_id,
+                                             "doc_scope": doc_ids})
         best = None
         skipped_docs = []
         checkpoint_note = None
@@ -424,7 +431,10 @@ class TraceSealSystem:
                 if ss_extra is not None:
                     recovery_ready.add(rid)
                 self.ledger.append("escrow_audit", {"case": case_id, "rid": rid,
-                                                    "released_by": "tracer", "policy": "2-of-3",
+                                                    "recipient_scope": rid,
+                                                    "released_by": "tracer",
+                                                    "policy": "2-of-3",
+                                                    "authorization": "tracer-escrow",
                                                     "doc_id": did})
                 pns = []
                 for s in sess:

@@ -55,6 +55,7 @@ class OfficerStore:
     def create(self, navy_id: str, name: str, rank: str,
                authority_id: str = "FORENSIC_AUTHORITY",
                lifetime_days: int = DEFAULT_LIFETIME_DAYS) -> dict:
+        self._load()  # cross-process freshness: file is source of truth
         """Create an officer (Forensic Authority only — enforced server-side).
         365-day default validity (§8)."""
         nid = navy_id.strip().upper()
@@ -86,6 +87,7 @@ class OfficerStore:
         return self.view(nid)
 
     def bind_keys(self, navy_id: str, pk: bytes, ek: bytes, key_id: str) -> dict:
+        self._load()  # cross-process freshness: file is source of truth
         """Attach the officer's PUBLIC keys after cryptographic enrollment.
         Private keys NEVER enter this store (§9)."""
         rec = self._get(navy_id)
@@ -97,6 +99,7 @@ class OfficerStore:
 
     def renew(self, navy_id: str, authority_id: str = "FORENSIC_AUTHORITY",
               lifetime_days: int = DEFAULT_LIFETIME_DAYS) -> dict:
+        self._load()  # cross-process freshness: file is source of truth
         """Extend validity. Appends OFFICER_RENEWED with previous + new expiry;
         old ledger rows are untouched (§12)."""
         rec = self._get(navy_id)
@@ -117,6 +120,7 @@ class OfficerStore:
 
     def revoke(self, navy_id: str, authority_id: str,
                reason: str = "authority decision") -> dict:
+        self._load()  # cross-process freshness: file is source of truth
         """REVOKED blocks future protected activity; history stays (§13)."""
         rec = self._get(navy_id)
         rec["status"] = "REVOKED"
@@ -131,6 +135,7 @@ class OfficerStore:
 
     # ------------------------------------------------------------ reads
     def _get(self, navy_id: str) -> dict:
+        self._load()  # cross-process freshness: file is source of truth
         rec = self.officers.get(navy_id.strip().upper())
         if not rec:
             raise KeyError(f"unknown officer {navy_id}")
@@ -168,6 +173,7 @@ class OfficerStore:
         return v
 
     def list(self) -> list:
+        self._load()  # cross-process freshness: file is source of truth
         return sorted((self.view(n) for n in self.officers),
                       key=lambda r: r["navy_id"])
 

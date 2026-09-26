@@ -221,6 +221,26 @@ class LedgerNetwork:
 
     QUORUM = 2
 
+    # Canonical DLT event types (PROMPT_SIH §55). Rows are canonicalized
+    # (sort_keys JSON) before hashing/signing. Some flows keep their historic
+    # row-type names; the mapping below is authoritative:
+    #   attest == DECRYPTION_ATTESTED · trace == TRACE_COMPLETED ·
+    #   escrow_audit == ESCROW_ACCESS · publish == DOCUMENT_PUBLISHED ·
+    #   distribute == DOCUMENT_DISTRIBUTED · enroll == OFFICER_KEY_ENROLLED.
+    EVENT_TYPES = (
+        "OFFICER_CREATED", "OFFICER_RENEWED", "OFFICER_REVOKED",
+        "DOCUMENT_PUBLISHED", "publish",
+        "DOCUMENT_DISTRIBUTED", "distribute",
+        "DECRYPTION_ATTESTED", "attest",
+        "DECRYPTION_RELEASED",
+        "station_receipt", "policy_set", "decrypt_denied",
+        "TRACE_STARTED", "trace", "TRACE_COMPLETED",
+        "ESCROW_ACCESS", "escrow_audit",
+        "escrow_request", "escrow_approval", "escrow_release",
+        "case_event", "checkpoint_export", "replay_detected",
+        "enroll",
+    )
+
     def __init__(self, authority, dirpath: str, distributed: dict = None):
         """Embedded (default): 3 LedgerNode objects in-process — what the
         tests and run_demo exercise. Distributed: {"ports": [p0,p1,p2],

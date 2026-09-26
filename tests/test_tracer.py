@@ -41,3 +41,21 @@ def test_two_sessions_distinct(sys_tmp, demo_pdf):
     r2 = sys_tmp.decrypt_and_mark(doc, "B")
     assert r1["session_id"] != r2["session_id"]
     assert len(sys_tmp.sessions[(doc, "B")]) == 2
+
+
+def test_canonical_lifecycle_rows(sys_tmp, demo_pdf):
+    """PROMPT_SIH §55: every decrypt leaves DECRYPTION_RELEASED; every
+    trace leaves TRACE_STARTED (+ trace completion row)."""
+    doc = _setup(sys_tmp, demo_pdf)
+    r = sys_tmp.decrypt_and_mark(doc, "B")
+    types = [x["type"] for x in sys_tmp.ledger.nodes[0].rows]
+    assert "attest" in types and "DECRYPTION_RELEASED" in types
+    rel = next(x for x in sys_tmp.ledger.nodes[0].rows
+               if x["type"] == "DECRYPTION_RELEASED")
+    import json
+    assert json.loads(rel["payload"])["session_id"] == r["session_id"]
+    leak = sys_tmp.simulate_leak(f"{sys_tmp.users_dir}/{r['saved_as']}", "jpeg30")
+    with open(leak, "rb") as f:
+        sys_tmp.trace_leak(f.read(), case_id="T-EV")
+    types = [x["type"] for x in sys_tmp.ledger.nodes[0].rows]
+    assert "TRACE_STARTED" in types and "trace" in types
