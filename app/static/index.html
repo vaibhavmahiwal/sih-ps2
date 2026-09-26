@@ -4,64 +4,90 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>TraceSeal — Post-Quantum Leak Attribution</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <style>
   :root{
-    --bg:#0a0f1c; --bg2:#0e1526; --panel:#121a2e; --panel2:#17203a;
-    --line:#22304f; --ink:#e8eefc; --mut:#8fa3c8; --dim:#5c6f94;
-    --cyan:#3fd0ff; --green:#2fe6a0; --red:#ff5d7a; --amber:#ffc24b; --violet:#9d7bff;
+    --bg:#0b1220; --bg2:#0f172a; --panel:#131c31; --panel2:#16213a;
+    --line:rgba(255,255,255,.1); --line-solid:#2a3a5c;
+    --ink:#eef2fb; --mut:#b6c4de; --dim:#94a3b8;
+    --cyan:#3fd0ff; --primary:#1e40af; --primary-hover:#1e3a8a;
+    --primary-soft:rgba(30,64,175,.22);
+    --green:#2fe6a0; --red:#ff5d7a; --amber:#ffc24b; --violet:#9d7bff;
+    --font-sans:"Inter","Geist","Roboto",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
-       color:var(--ink);font:14px/1.5 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
+       color:var(--ink);font:14px/1.55 var(--font-sans);min-height:100vh;-webkit-font-smoothing:antialiased}
+  /* Monospace reserved: console, keys, IDs, crypto values */
+  .dock,.dockbody,.log,#dockLast,.feed,.kv b,#polOut,#healthOut,#perfOut{font-family:var(--font-mono)}
   header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
          background:linear-gradient(180deg,#0d1428,#0a0f1c);position:sticky;top:0;z-index:10}
   header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
          background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
-  header h1{font-size:15px;letter-spacing:.16em;color:var(--ink)}
-  header h1 b{color:var(--cyan);font-weight:600}
-  header .sub{color:var(--dim);font-size:10.5px;letter-spacing:.08em}
+  header h1{font-size:16px;font-weight:600;letter-spacing:.04em;color:var(--ink)}
+  header h1 b{color:#93c5fd;font-weight:700}
+  header .sub{color:#a8b8d4;font-size:11px;letter-spacing:.03em}
   .pill{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:11px;color:var(--mut)}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
   .dot.red{background:var(--red);box-shadow:0 0 8px var(--red)}
 
   /* ============ TAB BAR ============ */
-  .tabs{display:flex;gap:4px;padding:12px 22px 0;max-width:1240px;margin:0 auto;flex-wrap:wrap}
+  .tabs{display:flex;gap:4px;padding:12px 24px 0;max-width:1100px;margin:0 auto;flex-wrap:wrap}
   .tab{background:var(--panel);border:1px solid var(--line);border-bottom:none;border-radius:11px 11px 0 0;
        color:var(--mut);font:inherit;font-size:12px;letter-spacing:.06em;padding:11px 18px;cursor:pointer;
        display:flex;align-items:center;gap:9px;transition:.15s}
   .tab .tn{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;
        font-size:10.5px;color:var(--dim)}
-  .tab:hover{color:var(--ink);border-color:#31456e}
-  .tab.active{background:linear-gradient(180deg,var(--panel2),var(--panel));color:var(--ink);
-       border-color:#31456e;box-shadow:0 -6px 18px rgba(0,0,0,.25)}
-  .tab.active .tn{background:var(--cyan);border-color:var(--cyan);color:#04121c;font-weight:700}
+  /* Cleaner stepper: floating text, active pill only */
+  .tabs{gap:6px;border-bottom:1px solid var(--line);padding-bottom:10px}
+  .tab{background:transparent;border:none;border-bottom:none;border-radius:999px;
+       color:var(--dim);font-weight:500}
+  .tab .tn{width:24px;height:24px;border:1px solid var(--line-solid);background:transparent;font-weight:600}
+  .tab:hover{color:var(--ink);background:rgba(148,163,184,.08)}
+  .tab.active{background:var(--primary);color:#fff;box-shadow:0 2px 12px rgba(30,64,175,.45)}
+  .tab.active .tn{background:rgba(255,255,255,.2);border-color:transparent;color:#fff;font-weight:700}
   .tab.done .tn{background:#123c30;border-color:#1f6f52;color:var(--green)}
-  .panel{display:none;max-width:1240px;margin:0 auto;padding:18px 22px 230px}
+  /* Center-column container (max-w ~1100px) + login card */
+  #loginbar{max-width:1100px;margin:12px auto 4px;padding:16px 20px}
+  #loginbar .login-grid{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+  #loginbar .login-grid input{max-width:190px;flex:0 1 190px}
+  #loginbar .login-grid button.primary{min-width:130px}
+  #loginbar .quickrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+  #loginbar .me{margin-left:auto;white-space:nowrap}
+  @media(max-width:760px){#loginbar .me{margin-left:0}}
+  .panel{display:none;max-width:1100px;margin:0 auto;padding:18px 24px 140px}
   .dock.min ~ main .panel, body.dockmin .panel{padding-bottom:100px}
   .panel.active{display:block}
-  .panelhead{font-size:12px;color:var(--dim);letter-spacing:.14em;text-transform:uppercase;margin-bottom:12px}
+  .panelhead{font-size:15px;font-weight:600;color:var(--ink);letter-spacing:normal;text-transform:none;margin-bottom:12px}
   .nextrow{margin-top:14px;display:flex;justify-content:flex-end}
-  .next{background:#16223f;border:1px solid #2c3e6b;border-radius:9px;color:var(--cyan);
-        font:inherit;font-size:12px;padding:9px 16px;cursor:pointer}
-  .next:hover{border-color:var(--cyan)}
+  .next{background:#1a2542;border:1px solid #2c3e6b;border-radius:8px;color:#cbd5e1;
+        font:inherit;font-size:13px;font-weight:500;padding:9px 16px;cursor:pointer}
+  .next:hover{border-color:var(--primary);color:#fff}
 
-  /* ============ CARDS (original theme) ============ */
+  /* ============ CARDS (enterprise, layered) ============ */
   .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
-        border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
-  .card h2{font-size:11px;letter-spacing:.18em;color:var(--mut);text-transform:uppercase;
-           margin-bottom:10px;display:flex;align-items:center;gap:8px}
-  .card h2 .n{background:#1d2a4a;color:var(--cyan);border-radius:6px;padding:1px 7px;font-size:10px}
-  button{background:#16223f;color:var(--ink);border:1px solid #2c3e6b;border-radius:9px;
-         padding:8px 12px;font:inherit;font-size:12px;cursor:pointer;transition:.15s}
-  button:hover{border-color:var(--cyan);color:var(--cyan);transform:translateY(-1px)}
-  button.primary{background:linear-gradient(135deg,#0e4d66,#0a3450);border-color:#16657f}
-  button.primary:hover{border-color:var(--cyan)}
-  button.danger{background:#3a1220;border-color:#7c2740}
+        border-radius:12px;padding:20px 22px;margin-bottom:16px;box-shadow:0 4px 24px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.04) inset}
+  .card h2{font-size:14px;font-weight:600;letter-spacing:normal;color:var(--ink);text-transform:none;
+           margin-bottom:12px;display:flex;align-items:center;gap:8px}
+  .card h2 .n{background:rgba(37,99,235,.18);color:#93c5fd;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700}
+  button{background:#1a2542;color:var(--ink);border:1px solid #2c3e6b;border-radius:8px;
+         padding:8px 14px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:.15s}
+  button:hover{border-color:var(--primary-hover);color:#fff;transform:none}
+  button.primary{background:var(--primary);border-color:var(--primary);color:#e8edf7;font-weight:600}
+  button.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover);color:#fff}
+  button.pillbtn{background:rgba(148,163,184,.12);border:1px solid transparent;color:#cbd5e1;
+         border-radius:999px;padding:4px 14px;font-size:12px;font-weight:500}
+  button.pillbtn:hover{background:rgba(148,163,184,.22);color:#fff;border-color:transparent}
+  button.danger{background:rgba(255,93,122,.12);border-color:#7c2740}
   button.danger:hover{border-color:var(--red);color:var(--red)}
   button:disabled{opacity:.4;cursor:not-allowed;transform:none}
-  input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
-         padding:8px 10px;font:inherit;font-size:12px;width:100%}
-  input:focus,select:focus{outline:none;border-color:var(--cyan)}
+  input,select{background:rgba(30,41,59,.5);border:1px solid #334155;border-radius:8px;color:var(--ink);
+         padding:9px 12px;font:inherit;font-size:13px;width:100%}
+  input:focus,select:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(37,99,235,.25)}
+  input::placeholder{color:#7d8db0}
   .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
   .row > *{flex:1;min-width:120px}
   .kv{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;color:var(--mut)}
@@ -98,11 +124,12 @@
   .rank.top{border-color:#1f6f52;background:#0b2019}
   .rank .who{min-width:110px;color:var(--ink)}
   .rank .z{margin-left:auto;color:var(--cyan)}
+  .log{font-family:var(--font-mono)}
   .log div{padding:1px 0}
   .log .t{color:var(--dim)} .log .g{color:var(--green)} .log .r{color:var(--red)} .log .c{color:var(--cyan)}
-  /* ============ CONSOLE DOCK (visible on every tab) ============ */
+  /* Console dock keeps terminal vibe — only place mono + uppercase persist */
   .dock{position:fixed;bottom:0;left:0;right:0;z-index:30;background:#080d1a;
-        border-top:1px solid var(--line);box-shadow:0 -10px 30px rgba(0,0,0,.45)}
+        border-top:1px solid var(--line);box-shadow:0 -10px 30px rgba(0,0,0,.45);font-family:var(--font-mono)}
   .dockhead{display:flex;align-items:center;gap:12px;padding:7px 18px;cursor:pointer;user-select:none}
   .dockhead .dtitle{font-size:10px;letter-spacing:.18em;color:var(--dim)}
   .dockhead .dlive{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);
@@ -115,11 +142,33 @@
   .dockbody{height:150px;overflow-y:auto;overflow-x:hidden;padding:2px 18px 10px;font-size:11px;color:#9fb4da}
   .dock.min .dockbody{display:none}
   .dlast.g{color:var(--green)} .dlast.r{color:var(--red)} .dlast.c{color:var(--cyan)}
-  .hint{color:var(--dim);font-size:10.5px;margin-top:8px;line-height:1.5}
+  .hint{color:#a8b8d4;font-size:12.5px;margin-top:8px;line-height:1.6}
   iframe{width:100%;height:420px;border:1px solid var(--line);border-radius:10px;background:#fff}
   .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
   @media(max-width:900px){.split{grid-template-columns:1fr}}
   .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  /* ============ LANDING (front door, pure CSS) ============ */
+  #landingView{background:#060b16 radial-gradient(700px 380px at 50% 18%,rgba(30,64,175,.28),transparent 70%);
+    min-height:calc(100vh - 63px);display:flex;align-items:center;justify-content:center;
+    padding:56px 24px 120px;text-align:center}
+  #landingView .hero{max-width:760px;margin:0 auto}
+  #landingView .badge{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.08em;color:#93c5fd;
+    background:rgba(30,64,175,.18);border:1px solid rgba(147,197,253,.3);border-radius:999px;padding:5px 14px;margin-bottom:18px}
+  #landingView h2{font-size:52px;line-height:1.05;font-weight:700;letter-spacing:-.02em}
+  #landingView h2 span{color:#93c5fd}
+  #landingView .tag{margin-top:12px;font-size:17px;color:#b6c4de}
+  #landingView .cta{margin-top:26px;display:flex;gap:12px;justify-content:center;align-items:center;flex-wrap:wrap}
+  #landingView .cta button{font-size:15px;padding:12px 30px;border-radius:10px}
+  #landingView .docs-btn{font-size:15px;font-weight:600;padding:12px 28px;border-radius:10px;text-decoration:none;
+    color:#cbd5e1;background:rgba(148,163,184,.1);border:1px solid rgba(255,255,255,.16)}
+  #landingView .docs-btn:hover{background:rgba(148,163,184,.2);color:#fff}
+  #landingView .backlink{margin-top:12px;font-size:12px;color:#7d8db0}
+  .pillars{display:flex;gap:14px;margin-top:36px;text-align:left}
+  .pillar{flex:1;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .pillar h3{font-size:14px;font-weight:600;margin-bottom:6px}
+  .pillar p{font-size:13px;color:#a8b8d4;line-height:1.6}
+  @media(max-width:760px){.pillars{flex-direction:column}#landingView h2{font-size:36px}}
+  #appView{padding-bottom:40px}
   .flash{animation:fl .5s} @keyframes fl{0%{background:#1d2a4a}100%{background:transparent}}
 </style>
 </head>
@@ -133,29 +182,47 @@
   <div class="pill"><span class="dot" id="netdot"></span><span id="netlabel">3-node ledger · live</span></div>
 </header>
 
+<!-- ============ LANDING (front door) ============ -->
+<div id="landingView">
+  <div class="hero">
+    <div class="badge">SIH 2026 · SIH26237 · Ministry of Defence</div>
+    <h2>Trace<span>Seal</span></h2>
+    <div class="tag">Post-Quantum Document Sealing &amp; Leak Attribution</div>
+    <div class="cta"><button class="primary" onclick="enterApp()">Launch Command Center</button><a class="docs-btn" href="/guide">Documentation</a></div>
+    <div class="backlink">Air-gapped demo · 3-node ledger · ML-DSA-65 + ML-KEM-768</div>
+    <div class="pillars">
+      <div class="pillar"><h3>Air-Gapped Auditing</h3><p>Append-only ledger with quorum ACKs, checkpoints and separate audit log.</p></div>
+      <div class="pillar"><h3>ML-KEM-768 Encryption</h3><p>One AES-256-GCM ciphertext, per-recipient KEM wraps, 2-of-3 escrow.</p></div>
+      <div class="pillar"><h3>Provable Attribution</h3><p>Fair re-sync tracer, 6σ verdict, ranking and watermark proof chain.</p></div>
+    </div>
+  </div>
+</div>
+
+<div id="appView" style="display:none">
 <!-- ============ 6 HORIZONTAL TABS ============ -->
 <nav class="tabs">
-  <button class="tab active" id="tab1" onclick="showTab(1)"><span class="tn">1</span>PUBLISH · ENROLL</button>
-  <button class="tab" id="tab2" onclick="showTab(2)"><span class="tn">2</span>DISTRIBUTE</button>
-  <button class="tab" id="tab3" onclick="showTab(3)"><span class="tn">3</span>DECRYPT · GATE</button>
-  <button class="tab" id="tab4" onclick="showTab(4)"><span class="tn">4</span>LEAK</button>
-  <button class="tab" id="tab5" onclick="showTab(5)"><span class="tn">5</span>TRACE</button>
-  <button class="tab" id="tab6" onclick="showTab(6)"><span class="tn">6</span>LEDGER · ATTACK LAB</button>
+  <button class="tab active" id="tab1" onclick="showTab(1)"><span class="tn">1</span>Publish · Enroll</button>
+  <button class="tab" id="tab2" onclick="showTab(2)"><span class="tn">2</span>Distribute</button>
+  <button class="tab" id="tab3" onclick="showTab(3)"><span class="tn">3</span>Decrypt · Gate</button>
+  <button class="tab" id="tab4" onclick="showTab(4)"><span class="tn">4</span>Leak</button>
+  <button class="tab" id="tab5" onclick="showTab(5)"><span class="tn">5</span>Trace</button>
+  <button class="tab" id="tab6" onclick="showTab(6)"><span class="tn">6</span>Ledger · Attack Lab</button>
 </nav>
 
 <!-- ============ LOGIN BAR (RBAC: every action runs as someone) ============ -->
-<div class="card" id="loginbar" style="margin-bottom:12px">
-  <div class="row" style="align-items:center">
-    <input id="luser" placeholder="username (e.g. admin)" value="admin" style="max-width:170px"/>
-    <input id="lpass" type="password" placeholder="password" value="admin_pass" style="max-width:170px"/>
+<div class="card" id="loginbar">
+  <div class="login-grid">
+    <input id="luser" placeholder="username (e.g. admin)" value="admin"/>
+    <input id="lpass" type="password" placeholder="password" value="admin_pass"/>
     <button class="primary" onclick="login()">Login</button>
-    <span class="hint" style="margin:0">quick:
-      <button onclick="loginAs('admin')">admin</button>
-      <button onclick="loginAs('investigator')">investigator</button>
-      <button onclick="loginAs('authority')">authority</button>
-      <button onclick="loginAs('auditor')">auditor</button>
-    </span>
-    <span class="kv" style="margin-left:auto"><span>acting as</span><b id="meLabel">— not logged in —</b></span>
+  </div>
+  <div class="row quickrow" style="align-items:center">
+    <span class="hint" style="margin:0">Quick sign-in:</span>
+      <button class="pillbtn" onclick="loginAs('admin')">admin</button>
+      <button class="pillbtn" onclick="loginAs('investigator')">investigator</button>
+      <button class="pillbtn" onclick="loginAs('authority')">authority</button>
+      <button class="pillbtn" onclick="loginAs('auditor')">auditor</button>
+    <span class="kv me"><span>Acting as&nbsp;</span><b id="meLabel">— not logged in —</b></span>
   </div>
   <div class="hint">Demo passwords are <b>username_pass</b> (e.g. admin_pass). Admin is the system owner (all permissions); other roles are least-privilege — try TRACE as recipient_b and watch it refuse.</div>
 </div>
@@ -377,9 +444,11 @@
     </div>
   </div>
 </section>
+<div style="text-align:center;padding:0 0 120px"><button onclick="exitApp()" style="background:none;border:none;color:#7d8db0;font-size:12px;cursor:pointer">← Back to landing</button></div>
+</div><!-- /#appView -->
 
-<!-- ============ CONSOLE DOCK — fixed, visible on every tab ============ -->
-<div class="dock" id="dock">
+<!-- ============ CONSOLE DOCK — inside app only ============ -->
+<div class="dock" id="dock" style="display:none">
   <div class="dockhead" onclick="toggleDock()">
     <span class="dlive"></span>
     <span class="dtitle">CONSOLE · LIVE</span>
@@ -701,8 +770,22 @@ async function auditShow(){
   const a = await fetch("/api/audit/tail?limit=12&token="+encodeURIComponent(TOK)).then(r=>r.json());
   $("auditOut").innerHTML = (a.events||[]).slice().reverse().map(e=>`<div>${e.seq} · <b>${e.event}</b> · ${e.actor}</div>`).join("")||"empty";
 }
+/* ---------------- landing / app views (hash route: reload-safe) ---------------- */
+function enterApp(){
+  $("landingView").style.display="none"; $("appView").style.display="block";
+  $("dock").style.display="block";
+  try{ if(window.location.hash!=="#/app") history.replaceState(null,"","/#/app"); }catch(e){}
+  showTab(1); refresh();
+}
+function exitApp(){
+  $("appView").style.display="none"; $("landingView").style.display="flex";
+  $("dock").style.display="none";
+  try{ history.replaceState(null,"","/"); }catch(e){}
+}
 refresh(); setInterval(refresh, 5000);
 showTab(1);
+// Deep link: #/app (reload-safe) or legacy /app path
+try{ if(window.location.hash==="#/app"||window.location.pathname==="/app") enterApp(); }catch(e){}
 (async()=>{ // restore persisted login, if the token is still valid
   if(!TOK) return;
   try{
