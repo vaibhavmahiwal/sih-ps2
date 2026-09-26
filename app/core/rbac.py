@@ -119,12 +119,15 @@ def login(username: str, password: str) -> dict:
         users = json.load(f)
     u = users.get(username)
     if not u:
+        # identical message either way: unknown-vs-wrong must be
+        # indistinguishable (account-enumeration resistance, §72). The audit
+        # log still records the distinct reason server-side.
         audit.record("LOGIN_FAILURE", username, why="unknown user")
-        raise PermissionError("unknown user")
+        raise PermissionError("invalid credentials")
     salt = bytes.fromhex(u["salt"])
     if not hmac.compare_digest(_hash_password(password, salt), bytes.fromhex(u["pw"])):
         audit.record("LOGIN_FAILURE", username, why="bad password")
-        raise PermissionError("bad credentials")
+        raise PermissionError("invalid credentials")
     audit.record("LOGIN_SUCCESS", username, role=u["role"])
     return mint(username, u["role"])
 
