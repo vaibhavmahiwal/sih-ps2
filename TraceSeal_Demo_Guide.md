@@ -139,9 +139,13 @@ investigation story.
 2. `Forged checkpoint` → `1/2 signatures → REJECTED`.
 3. `node2 → Take OFFLINE` → `2/3 QUORUM AVAILABLE`; `Rejoin`.
    (Two nodes down = `WRITE BLOCKED`.)
-4. `Run recovery drill`, `Export checkpoint file`.
-5. `Run matrix` only with ~5 spare minutes (20 attacks + CSV/JSON).
-6. `Measure` for live perf numbers, `Show tail` for the audit log.
+4. Process kill (the DLT proof): `KILL node process` → appends keep working
+   on 2/3 quorum → `Restart + heal` → node reloads its disk store and the
+   majority rebuilds it. The 3 ledger nodes are separate OS processes
+   (loopback RPC, still air-gapped) — `kill -9` one live on stage.
+5. `Run recovery drill`, `Export checkpoint file`.
+6. `Run matrix` only with ~5 spare minutes (20 attacks + CSV/JSON).
+7. `Measure` for live perf numbers, `Show tail` for the audit log.
 
 **When:** Last. End with all nodes green.
 

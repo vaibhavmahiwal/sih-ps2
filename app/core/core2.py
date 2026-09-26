@@ -36,8 +36,9 @@ SESSION_LIFECYCLE = ("SESSION_CREATED", "KEY_DERIVED", "DOCUMENT_DECRYPTED",
 class TraceSealCore:
     """Composition root: owns the proven system + every new subsystem."""
 
-    def __init__(self):
-        self.sys = TraceSealSystem()
+    def __init__(self, ledger_mode: str = "embedded", node_ports: list = None):
+        self.sys = TraceSealSystem(root=None, ledger_mode=ledger_mode,
+                                   node_ports=node_ports)
         self.keyreg = KeyRegistry()
         self.policies = policy_mod.PolicyStore()
         self.cases = CaseManager(self.sys.ledger, self.sys.ledger.salt)

@@ -419,6 +419,10 @@
           <button class="danger" onclick="nodeState(false)">Take OFFLINE</button>
           <button onclick="nodeState(true)">Rejoin</button>
         </div>
+        <div class="row">
+          <button class="danger" onclick="nodeKill()">KILL node process</button>
+          <button onclick="nodeRestart()">Restart + heal</button>
+        </div>
         <div class="row"><button onclick="recTest()">Run recovery drill</button></div>
         <div class="row"><button onclick="cpExport()">Export checkpoint file</button></div>
         <div id="healthOut" class="hint">…</div>
@@ -742,6 +746,14 @@ async function vizShow(){
 async function nodeState(online){
   const r = await api("/api/node/state",{node:parseInt($("nodeSel").value)||0, online});
   log(`♻ ${r.why}`, r.quorum?"g":"r"); refresh(); healthShow();
+}
+async function nodeKill(){
+  const r = await api("/api/node/kill",{node:parseInt($("nodeSel").value)||0});
+  log(`☠ ${r.why}`, "r"); refresh(); healthShow();
+}
+async function nodeRestart(){
+  const r = await api("/api/node/restart",{node:parseInt($("nodeSel").value)||0});
+  log(`♻ ${r.why}`, r.ok?"g":"r"); refresh(); healthShow();
 }
 async function healthShow(){
   const h = await fetch("/api/ledger/health?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>null);

@@ -34,7 +34,7 @@ def core_tmp(tmp_path, iso, monkeypatch):
     import app.core.core2 as core2mod
     tmp = str(tmp_path)
     monkeypatch.setattr(core2mod, "TraceSealSystem",
-                        lambda root=None: RealSystem(root=tmp))
+                        lambda root=None, **kw: RealSystem(root=tmp))
     import app.core.policy as policy_mod
     import app.core.keys as keys_mod
     import app.core.cases as cases_mod

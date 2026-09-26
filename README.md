@@ -55,7 +55,7 @@ Quorum heal.**
 | AES-256-GCM content encryption | real (pycryptodome), DEK wrapped with HKDF(ss_i) per recipient |
 | DCT watermark | real Koch–Zhao coefficient-pair scheme, **additive** variant, measured PSNR ≈ 44 dB |
 | Fair re-sync tracer | same ±2 px search for every candidate PN (review BUG 2), T = 6σ, UNATTRIBUTED branch |
-| 3-node replicated ledger | quorum append, per-node chain+Merkle re-verification, **tamper → caught → quorum heal** |
+| 3-node replicated ledger (separate OS processes, loopback RPC) | quorum append, per-node chain+Merkle re-verification, **kill -9 one live → quorum holds → restart + heal** |
 | 2-of-3 authority | real 3-key ML-DSA signing; forged checkpoint with 1 stolen key → **rejected (1/2 sigs)** |
 | ss_i escrow (review BUG 1) | Shamir 2-of-3 over GF(251), escrow-release **audited on the ledger** |
 | Render gate (review BUG 5) | decrypt produces zero leakable pixels before ledger ACK |
