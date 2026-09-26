@@ -39,12 +39,14 @@ def core_tmp(tmp_path, iso, monkeypatch):
     import app.core.keys as keys_mod
     import app.core.cases as cases_mod
     import app.core.escrow as escrow_mod
+    import app.core.officers as officers_mod
     monkeypatch.setattr(policy_mod, "POLICY_FILE", str(tmp_path / "policies.json"))
     monkeypatch.setattr(keys_mod, "KEYSTORE", str(tmp_path / "keystore.json"))
     monkeypatch.setattr(cases_mod, "CASES_FILE", str(tmp_path / "cases.json"))
     monkeypatch.setattr(cases_mod, "EVIDENCE_DIR", str(tmp_path / "evidence"))
     monkeypatch.setattr(cases_mod, "REPORT_DIR", str(tmp_path / "reports"))
     monkeypatch.setattr(escrow_mod, "REQ_FILE", str(tmp_path / "escrow_requests.json"))
+    monkeypatch.setattr(officers_mod, "OFFICERS_FILE", str(tmp_path / "officers.json"))
     from app.core.core2 import TraceSealCore
     core = TraceSealCore()
     # KeyRegistry takes its path at construction (before we can repoint it),

@@ -198,6 +198,71 @@ class Authority:
                         for rid, v in d.get("registry", {}).items()}
         return obj
 
+    # -- split-file persistence (§31): one key file per authority ---------
+    def save_split(self, auth_dir: str) -> None:
+        """Write AUT1.json/AUT2.json/AUT3.json (0600, key material only) plus
+        meta.json (escrow + registry, no private keys). Separate files so the
+        three authorities CAN live on separate hardware/HSMs; separate
+        permissions per file are set where practical."""
+        import base64
+        import json as _json
+        import os as _os
+        _os.makedirs(auth_dir, exist_ok=True)
+        b64 = lambda b: base64.b64encode(b).decode()
+        for aid, pk, sk in self.keys:
+            p = _os.path.join(auth_dir, f"{aid}.json")
+            tmp = p + ".tmp"
+            with open(tmp, "w") as f:
+                _json.dump({"id": aid, "pk": b64(pk), "sk": b64(sk),
+                            "ek": b64(self.ek), "dk": b64(self.dk)}, f)
+            _os.replace(tmp, p)
+            try:
+                _os.chmod(p, 0o600)
+            except Exception:
+                pass
+        mp = _os.path.join(auth_dir, "meta.json")
+        tmp = mp + ".tmp"
+        with open(tmp, "w") as f:
+            _json.dump({"escrow": self.escrow,
+                        "registry": {rid: {"pk": b64(v["pk"]), "ek": b64(v["ek"]),
+                                           "status": v.get("status", "ACTIVE")}
+                                     for rid, v in self.registry.items()}}, f)
+        _os.replace(tmp, mp)
+
+    @classmethod
+    def load_split(cls, auth_dir: str):
+        """Load from split files; returns None when absent/incomplete."""
+        import base64
+        import json as _json
+        import os as _os
+        unb64 = lambda s: base64.b64decode(s)
+        keys = []
+        ek = dk = None
+        for i in (1, 2, 3):
+            p = _os.path.join(auth_dir, f"AUT{i}.json")
+            if not _os.path.exists(p):
+                return None
+            try:
+                d = _json.load(open(p))
+                keys.append((d["id"], unb64(d["pk"]), unb64(d["sk"])))
+                ek, dk = unb64(d["ek"]), unb64(d["dk"])
+            except Exception:
+                return None
+        obj = cls.__new__(cls)
+        obj.keys = keys
+        obj.pks = {aid: pk for aid, pk, _ in keys}
+        obj.ek, obj.dk = ek, dk
+        mp = _os.path.join(auth_dir, "meta.json")
+        try:
+            m = _json.load(open(mp))
+        except Exception:
+            m = {}
+        obj.escrow = m.get("escrow", {})
+        obj.registry = {rid: {"pk": unb64(v["pk"]), "ek": unb64(v["ek"]),
+                              "status": v.get("status", "ACTIVE")}
+                        for rid, v in m.get("registry", {}).items()}
+        return obj
+
     @staticmethod
     def _escrow_key(recipient_id: str, doc_id: str = None) -> str:
         return f"{doc_id}||{recipient_id}" if doc_id else recipient_id

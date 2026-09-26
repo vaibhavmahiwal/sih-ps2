@@ -18,12 +18,17 @@ import fitz
 import numpy as np
 import PIL.Image as PILImage
 
-from . import audit, policy as policy_mod, rbac
+from . import audit, officers as officers_mod, policy as policy_mod, rbac
 from .attacklab import AttackLab, perf_benchmarks
 from .cases import EVIDENCE_DIR, CaseManager
 from .crypto import Authority, derive_pn, hkdf, pack_payload_v1, pn_commitment
 from .escrow import EscrowBoard
-from .keys import KeyRegistry, has_sealed_keys, seal_blob, open_blob, wrap_user_private_key
+from .keys import (KeyRegistry, has_sealed_keys, seal_blob, open_blob,
+                   unwrap_user_private_key, wrap_user_private_key)
+
+
+def mint_officer_token(navy_id: str) -> dict:
+    return rbac.mint(navy_id, "OFFICER")
 from .ledger import LedgerNetwork
 from .service import ROOT, TraceSealSystem, _load_ref
 from .watermark import PageGeometry, Tracer, bits_to_signs, mark_pdf, render_page_gray
@@ -40,6 +45,7 @@ class TraceSealCore:
         self.sys = TraceSealSystem(root=None, ledger_mode=ledger_mode,
                                    node_ports=node_ports)
         self.keyreg = KeyRegistry()
+        self.officers = officers_mod.OfficerStore(self.sys.ledger)
         self.policies = policy_mod.PolicyStore()
         self.cases = CaseManager(self.sys.ledger, self.sys.ledger.salt)
         self.escrow_board = EscrowBoard(self.sys.authority, self.sys.ledger)
@@ -68,6 +74,64 @@ class TraceSealCore:
             raw = json.load(f)
         return {u: {"role": v["role"]} for u, v in raw.items()}
 
+    # ================================================================ officer identity (§7-8, §11-13)
+    def officer_login(self, navy_id: str, password: str) -> dict:
+        """Officer login = Navy ID + protected credential (§47). The password
+        unlocks the officer's SEALED private keys (keystore) — proving
+        possession without the server ever storing the credential. Returns an
+        OFFICER-role token bound to the navy_id; all officer routes resolve
+        identity from the token, never from client-sent ids (§74-75)."""
+        nid = (navy_id or "").strip().upper()
+        gate = self.officers.may_act(nid)
+        if not gate["ok"]:
+            audit.record("LOGIN_FAILURE", nid, why=gate["code"])
+            raise PermissionError(f"login refused: {gate['why']}")
+        if not has_sealed_keys(nid):
+            audit.record("LOGIN_FAILURE", nid, why="not enrolled")
+            raise PermissionError("officer has no sealed keys — not enrolled")
+        try:
+            unwrap_user_private_key(nid, password)
+        except Exception:
+            audit.record("LOGIN_FAILURE", nid, why="bad credential")
+            raise PermissionError("bad credentials")
+        audit.record("LOGIN_SUCCESS", nid, role="OFFICER")
+        audit.record("KEYSTORE_UNLOCKED", nid, action="officer login")
+        return mint_officer_token(nid)
+
+    def create_officer(self, navy_id: str, name: str, rank: str,
+                       authority_id: str = "FORENSIC_AUTHORITY") -> dict:
+        """Authority-only: register the Navy identity (no keys yet)."""
+        return self.officers.create(navy_id, name, rank, authority_id)
+
+    def renew_officer(self, navy_id: str, authority_id: str = "FORENSIC_AUTHORITY") -> dict:
+        return self.officers.renew(navy_id, authority_id)
+
+    def revoke_officer(self, navy_id: str, authority_id: str, reason: str) -> dict:
+        """Revoke the officer AND their active keys (defense in depth);
+        history stays verifiable either way."""
+        rec = self.officers.revoke(navy_id, authority_id, reason)
+        try:
+            if self.keyreg.is_active_recipient(navy_id):
+                self.keyreg.revoke(navy_id, f"officer revoked: {reason}")
+        except (KeyError, ValueError):
+            pass
+        if navy_id in self.sys.authority.registry:
+            self.sys.authority.registry[navy_id]["status"] = "REVOKED"
+            self.sys._save_state()
+        return rec
+
+    def list_officers(self) -> list:
+        return self.officers.list()
+
+    def _officer_gate(self, rid: str):
+        """Enforce account status when an officer record exists (new flows).
+        Legacy crypto-only rids without records stay permissive (run_demo)."""
+        try:
+            self.officers.view(rid)
+        except KeyError:
+            return None  # no record → legacy path, other gates still apply
+        return self.officers.may_act(rid)
+
     # ================================================================ items 6/7: keys
     def enroll(self, rid: str, password: str = None) -> dict:
         """Enroll with lifecycle registry + password-sealed private keys.
@@ -79,23 +143,32 @@ class TraceSealCore:
         res = self.sys.enroll(rid)
         pk = self.sys.authority.registry[rid]["pk"]
         ek = self.sys.authority.registry[rid]["ek"]
-        # re-fetch the generated keys to seal them (sys.enroll wrote plaintext
-        # user file — v2 additionally seals the same material under a password)
+        # seal the officer's private material from THEIR directory (never the
+        # server-side users/ file, which is public-keys-only since §9).
+        # Sealing itself runs inside client.seal_keys: server code never sees
+        # private bytes, it only gets back the status dict.
+        from .client import seal_keys
         one_time = None
         try:
-            with open(os.path.join(self.sys.users_dir, f"{rid}.json")) as f:
-                u = json.load(f)
-            sk, dk = base64.b64decode(u["sk"]), base64.b64decode(u["dk"])
             pw = password or secrets.token_urlsafe(16)
             if not password:
                 one_time = pw
-            wrap_user_private_key(rid, sk, dk, pw)
+            seal_keys(rid, pw, self.sys.root)
         except Exception:
             pass
         try:
             self.keyreg.enroll(rid, pk, ek)
         except ValueError:
             self.keyreg.rotate(rid, pk, ek, reason="re-enroll")
+        # bind the public keys to the officer record (adopt a minimal record
+        # for crypto-enrolled rids so gates + dashboards work uniformly)
+        try:
+            self.officers.view(rid)
+        except KeyError:
+            self.officers.create(rid, rid, "—",
+                                 authority_id="crypto-enroll")
+        self.officers.bind_keys(rid, pk, ek,
+                                (self.keyreg.active(rid) or {}).get("key_id", f"{rid}-K1"))
         out = {**res, "keystore": "private keys sealed (scrypt + AES-256-GCM)",
                "key_id": (self.keyreg.active(rid) or {}).get("key_id")}
         if one_time:
@@ -117,8 +190,10 @@ class TraceSealCore:
         # update authority registry to the new key
         self.sys.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
         with open(os.path.join(self.sys.users_dir, f"{rid}.json"), "w") as f:
-            json.dump({"sk": base64.b64encode(sk).decode(), "dk": base64.b64encode(dk).decode(),
-                       "pk": base64.b64encode(pk).decode(), "ek": base64.b64encode(ek).decode()}, f)
+            json.dump({"pk": base64.b64encode(pk).decode(),
+                       "ek": base64.b64encode(ek).decode()}, f)
+        from .client import store_client_keys
+        store_client_keys(rid, sk, dk, pk, ek, self.sys.root)
         self.sys._save_state()
         audit.record("KEY_ROTATED", rid, key_id=rec["key_id"], reason=reason)
         return rec
@@ -134,8 +209,9 @@ class TraceSealCore:
         return self.keyreg.archive(rid)
 
     # ================================================================ items 13/14: policy
-    def publish(self, name: str, pdf_bytes: bytes, policy: dict = None) -> dict:
-        res = self.sys.upload_document(name, pdf_bytes)
+    def publish(self, name: str, pdf_bytes: bytes, policy: dict = None,
+                sender: str = None) -> dict:
+        res = self.sys.upload_document(name, pdf_bytes, sender=sender)
         doc_id = res["doc_id"]
         recipients = []
         p = self.policies.set(doc_id, policy or
@@ -145,6 +221,48 @@ class TraceSealCore:
                                               "valid_until": p["valid_until"],
                                               "max_sessions": p["max_sessions"]})
         return {**res, "policy": p}
+
+    def send_document(self, sender: str, name: str, pdf_bytes: bytes,
+                      recipients: list, policy: dict = None) -> dict:
+        """Officer SEND (§14-15): one ciphertext, KEM-wrap per recipient,
+        distribution record + ledger rows. Sender must be an ACTIVE officer."""
+        gate = self.officers.may_act(sender)
+        if not gate["ok"]:
+            self.sys.ledger.append("decrypt_denied", {
+                "rid": sender, "action": "send", "code": gate["code"],
+                "why": gate["why"][:100]})
+            raise PermissionError(f"send refused: {gate['why']}")
+        res = self.publish(name, pdf_bytes, policy, sender=sender)
+        doc_id = res["doc_id"]
+        sent_to = []
+        for rid in recipients:
+            r = (rid or "").strip().upper()
+            if not r or r == sender:
+                continue
+            self.distribute(doc_id, r)
+            sent_to.append(r)
+        return {**res, "sender": sender, "sent_to": sent_to}
+
+    def inbox(self, rid: str) -> dict:
+        """SENT vs RECEIVED views (§17, §51). Received entries carry sender +
+        status only — never the full recipient list (§52 privacy)."""
+        sent, received = [], []
+        for doc_id, meta in self.sys.documents.items():
+            if meta.get("sender") == rid:
+                sent.append({"doc_id": doc_id, "name": meta["name"],
+                             "recipients": len(meta.get("wrapped", {})),
+                             "status": "Distributed"})
+            if rid in meta.get("wrapped", {}):
+                dist = meta.get("distributions", {}).get(rid, {})
+                sessions = len(self.sys.sessions.get((doc_id, rid), []))
+                received.append({
+                    "doc_id": doc_id, "name": meta["name"],
+                    "from": meta.get("sender") or "authority",
+                    "received_at": dist.get("at"),
+                    "status": "READY TO DECRYPT" if sessions == 0
+                              else f"{sessions} session(s)",
+                    "sessions": sessions})
+        return {"officer": rid, "sent": sent, "received": received}
 
     def set_policy(self, doc_id: str, policy: dict) -> dict:
         p = self.policies.set(doc_id, policy)
@@ -159,6 +277,9 @@ class TraceSealCore:
         unknown at publish time). Without this step every later decrypt would
         be denied NOT_ALLOWED — distributing is what authorizes the recipient.
         """
+        denied = self._deny_if_inactive(rid, "distribute")
+        if denied:
+            raise PermissionError(denied["why"])
         r = self.sys.distribute(doc_id, rid)
         p = self.policies.get(doc_id)
         if p is None:
@@ -173,11 +294,27 @@ class TraceSealCore:
                        "classification": p["classification"]}
         return r
 
+    def _deny_if_inactive(self, rid: str, action: str):
+        """Account-status gate (§11): expired/revoked officers cannot act.
+        Returns None when clear, else the denial dict."""
+        gate = self._officer_gate(rid)
+        if gate is not None and not gate["ok"]:
+            self.sys.ledger.append("decrypt_denied", {
+                "rid": rid, "action": action, "code": gate["code"],
+                "why": gate["why"][:100]})
+            audit.record("DECRYPT_DENIED_POLICY", rid, code=gate["code"])
+            return {"denied": True, "code": gate["code"], "why": gate["why"]}
+        return None
+
     def decrypt(self, doc_id: str, rid: str, dpi: int = 150) -> dict:
-        """Policy-gated decrypt: expiry / recipient list / max sessions / revocation."""
+        """Policy-gated decrypt: officer status, expiry / recipient list /
+        max sessions, key registry."""
         meta = self.sys.documents.get(doc_id)
         if not meta:
             raise KeyError(f"unknown document {doc_id}")
+        denied = self._deny_if_inactive(rid, "decrypt")
+        if denied:
+            return denied
         if not self.keyreg.is_active_recipient(rid):
             self.sys.ledger.append("decrypt_denied", {
                 "doc_id": doc_id, "rid": rid, "code": "REVOKED",
@@ -308,11 +445,54 @@ class TraceSealCore:
             t = self.sys.trace_leak(f.read(), doc_id, case_id=case_id)
         if first_run:
             self.escrow_board.mark_released(req_id)  # consume once; repeats re-verify sigs
-        self.cases.attach_trace(case_id, t, t.get("proof_chain", {}))
+        proof = dict(t.get("proof_chain", {}))
+        proof["station"] = self._station_record(t)
+        self.cases.attach_trace(case_id, t, proof,
+                                self._identity_record(t))
         self.cases.custody_action(case_id, evidence_id, "WATERMARK_EXTRACTED", investigator,
                                   f"z={(t.get('best') or {}).get('z')}")
         self.cases.custody_action(case_id, evidence_id, "REPORTED", investigator)
         return t
+
+    def _identity_record(self, t: dict):
+        """§38 identity block: navy profile + key fingerprint for the winner."""
+        best = t.get("best") or {}
+        rid = best.get("recipient")
+        if not rid:
+            return None
+        try:
+            prof = self.officers.view(rid)
+            ident = {"navy_id": prof["navy_id"], "name": prof["name"],
+                     "rank": prof.get("rank_or_designation"),
+                     "key_id": prof.get("key_id"),
+                     "status": prof.get("computed_status")}
+        except KeyError:
+            ident = {"navy_id": rid}
+        try:
+            ident["ml_dsa_pk_fp"] = self.sys.authority.registry[rid]["pk"][:16].hex() + "…"
+        except (KeyError, TypeError):
+            pass
+        return ident
+
+    def _station_record(self, t: dict):
+        """Authoritative ledger time for the attributed session (§25): seq +
+        station-appended_at pulled from the station_receipt row."""
+        best = t.get("best") or {}
+        doc_id, sess = t.get("doc_id"), (best.get("session") or "")
+        if not doc_id or not sess:
+            return None
+        for r in self.sys.ledger.nodes[0].rows:
+            if r["type"] != "station_receipt":
+                continue
+            try:
+                p = json.loads(r["payload"])
+            except Exception:
+                continue
+            if p.get("session_id", "").startswith(sess):
+                return {"seq": p.get("seq"),
+                        "appended_at": p.get("appended_at_ref"),
+                        "sigs": len(p.get("sigs", []))}
+        return None
 
     def case_report_json(self, case_id: str) -> str:
         return self.cases.export_json(case_id)

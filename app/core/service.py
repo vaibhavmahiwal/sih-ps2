@@ -113,19 +113,29 @@ class TraceSealSystem:
         self.ledger.authority = self.authority
 
     # ------------------------------------------------------------ persistence
+    def _authority_dir(self):
+        return os.path.join(self.storage, "authority")
+
     def _authority_path(self):
+        # legacy single file (migration source only — see _load_state)
         return os.path.join(self.storage, "authority.json")
 
     def _load_state(self):
-        # authority keys + escrow + registry (0600). Fresh boot without this file
-        # previously lost all escrow — restarts broke tracing. Now persisted.
-        ap = self._authority_path()
-        if os.path.exists(ap):
-            try:
-                with open(ap) as f:
-                    self.authority = Authority.from_dict(json.load(f))
-            except Exception:
-                pass  # corrupt -> keep fresh authority, docs still load
+        # authority keys + escrow + registry. Preferred: split files
+        # authority/AUT{1,2,3}.json + meta.json (§31, separate key files so
+        # the three authorities CAN live on separate hardware). Falls back to
+        # the legacy single authority.json (migrated to split on next save).
+        loaded = Authority.load_split(self._authority_dir())
+        if loaded is not None:
+            self.authority = loaded
+        else:
+            ap = self._authority_path()
+            if os.path.exists(ap):
+                try:
+                    with open(ap) as f:
+                        self.authority = Authority.from_dict(json.load(f))
+                except Exception:
+                    pass  # corrupt -> keep fresh authority, docs still load
         idx = os.path.join(self.docs_dir, "index.json")
         if os.path.exists(idx):
             with open(idx) as f:
@@ -139,17 +149,37 @@ class TraceSealSystem:
         if os.path.exists(seals):
             with open(seals) as f:
                 self.dek_seals = json.load(f)
+        self._migrate_user_files()
+
+    def _migrate_user_files(self):
+        """One-way migration to key ownership (§9): legacy users/<RID>.json
+        files holding PRIVATE keys move sk/dk into the officer-owned
+        clients/<RID>/ directory and are rewritten public-only. The move
+        itself runs inside client.py — this method never sees key material.
+        Runs on every boot; already-migrated files are untouched."""
+        from . import client as client_mod
+        if not os.path.isdir(self.users_dir):
+            return
+        for fn in os.listdir(self.users_dir):
+            if not fn.endswith(".json"):
+                continue
+            rid = fn[:-5]
+            if len(rid) != len(rid.strip()) or "/" in rid:
+                continue
+            client_mod.migrate_legacy_user_file(
+                os.path.join(self.users_dir, fn), rid, self.root)
 
     def _save_state(self):
         _atomic_json(os.path.join(self.docs_dir, "index.json"), self.documents)
         raw = {f"{k[0]}||{k[1]}": v for k, v in self.sessions.items()}
         _atomic_json(os.path.join(self.docs_dir, "sessions.json"), raw)
         _atomic_json(os.path.join(self.docs_dir, "dek_seals.json"), self.dek_seals)
-        # persist authority (keys + escrow + registry) — restart-safe tracing.
-        ap = self._authority_path()
-        _atomic_json(ap, self.authority.to_dict())
+        # persist authority split (§31) — restart-safe tracing.
+        self.authority.save_split(self._authority_dir())
         try:
-            os.chmod(ap, 0o600)
+            legacy = self._authority_path()
+            if os.path.exists(legacy):
+                os.remove(legacy)  # migrated: single file no longer source
         except Exception:
             pass
         # keep ledger seq in sync with the max committed row (not a counter that
@@ -167,11 +197,17 @@ class TraceSealSystem:
 
     # ------------------------------------------------------------ R3: enrollment
     def enroll(self, rid: str) -> dict:
+        """Generate the officer's keypairs. KEY OWNERSHIP (§9): private keys go
+        ONLY to storage/clients/<RID>/ (officer-owned, 0600); the server-side
+        users/<RID>.json keeps PUBLIC keys alone. The authority never holds a
+        copy of an officer's ML-DSA private key."""
+        from . import client as client_mod
         pk, sk = ML_DSA_65.keygen()
         ek, dk = ML_KEM_768.keygen()
         self.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
         with open(os.path.join(self.users_dir, f"{rid}.json"), "w") as f:
-            json.dump({"sk": b64(sk), "dk": b64(dk), "pk": b64(pk), "ek": b64(ek)}, f)
+            json.dump({"pk": b64(pk), "ek": b64(ek)}, f)
+        client_mod.store_client_keys(rid, sk, dk, pk, ek, self.root)
         # Rotating keys invalidates this recipient's existing wraps: every
         # prior distribute used the OLD ek, so decaps with the new dk would
         # unwrap garbage and die in AES-GCM (500 MAC error). Drop the stale
@@ -191,7 +227,8 @@ class TraceSealSystem:
         return {"rid": rid, "status": f"enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated){note}"}
 
     # ------------------------------------------------------------ R4/R7: publish + distribute
-    def upload_document(self, name: str, pdf_bytes: bytes) -> dict:
+    def upload_document(self, name: str, pdf_bytes: bytes,
+                      sender: str = None) -> dict:
         doc_id = "DOC-" + secrets.token_hex(3).upper()
         doc_hash = SHA256(pdf_bytes)
         dek = secrets.token_bytes(32)
@@ -215,6 +252,8 @@ class TraceSealSystem:
         self.documents[doc_id] = {
             "name": name, "doc_hash": doc_hash.hex(), "pages": len(fitz.open(stream=pdf_bytes, filetype="pdf")),
             "wrapped": {},
+            "sender": sender,  # officer navy_id that sent it (§14; None = legacy)
+            "distributions": {},  # rid -> {sender, at, seq} (§17 inbox source)
         }
         self._save_state()
         self.ledger.append("publish", {"doc_id": doc_id, "name": name, "doc_hash": doc_hash.hex()})
@@ -263,49 +302,71 @@ class TraceSealSystem:
             "kem_ct": b64(ct),      # 1088-byte ML-KEM-768 ciphertext for this recipient
             "dek_wrap": wrap.hex(), # DEK wrapped (XOR) with HKDF(ss_i)
         }
+        # distribution record (§17 inbox source): who sent what to whom, when.
+        # Sender attribution: meta["sender"] set at publish; per-recipient send
+        # events stay individually addressable without exposing the full
+        # recipient list to every recipient (see inbox()).
+        dist = self.documents[doc_id].setdefault("distributions", {})
+        if rid not in dist:
+            dist[rid] = {"sender": self.documents[doc_id].get("sender"),
+                         "at": time.time(), "seq": None}
         # improvement #1b: the DEK-SEAL secret rides in the same escrow (extra
         # shares) — losing ALL authority state still allows 2-of-3 recovery of
         # the DEK seal for exactly this doc, by the same threshold policy.
         self.authority.escrow_ss(rid, ss, self.authority.registry[rid]["ek"], None,
                                  doc_id, ss_extra=ss_a)
         self._save_state()
-        self.ledger.append("distribute", {"doc_id": doc_id, "rid": rid,
-                                          "escrow": "2-of-3 sealed",
-                                          "dek_at_rest": "ML-KEM-sealed"})
+        res_d = self.ledger.append("distribute", {"doc_id": doc_id, "rid": rid,
+                                                  "escrow": "2-of-3 sealed",
+                                                  "dek_at_rest": "ML-KEM-sealed"})
+        dist[rid]["seq"] = res_d["seq"]
+        self._save_state()
         return {"doc_id": doc_id, "rid": rid, "ml_kem": "ML-KEM-768 encaps",
                 "escrow": "ss + DEK-seal sealed under 2-of-3 authority shares",
                 "dek": "wrapped with HKDF(ss_i) (envelope); at-rest seal: authority ML-KEM"}
 
     # ------------------------------------------------------------ R1/R2/R3: ACK-gated decrypt
     def decrypt_and_mark(self, doc_id: str, rid: str, dpi: int = 150,
-                         alpha: float = None, mode: str = "additive") -> dict:
+                         alpha: float = None, mode: str = None) -> dict:
         """R1+R2+R3 in one atomic flow. THE RENDER GATE (BUG 5): the watermarked
         PDF is produced in-memory, but only released AFTER the ledger ACKs the
         signed attestation. No ACK → no leakable pixels. All pages are marked;
         alpha=None auto-selects the operating point by page density (spec α=10
-        when dense, measured α=24 for sparse briefs)."""
-        with open(os.path.join(self.users_dir, f"{rid}.json")) as f:
-            user = json.load(f)
+        when dense, measured α=24 for sparse briefs).
+
+        KEY OWNERSHIP (§9): decapsulation + signing happen inside
+        OfficerClient, which alone reads storage/clients/<RID>/. This method
+        never touches officer private keys — it verifies the attestation
+        against the REGISTERED PUBLIC key before appending (a malformed client
+        package cannot pollute the ledger)."""
+        from . import client as client_mod
+        try:
+            wrapped = self.documents[doc_id]["wrapped"][rid]
+        except KeyError:
+            raise KeyError(f"not distributed: {doc_id} → {rid}")
         meta = self.documents[doc_id]
         doc_hash = bytes.fromhex(meta["doc_hash"])
         with open(os.path.join(self.docs_dir, f"{doc_id}.ct"), "rb") as f:
             ct_blob = f.read()
 
-        ss = ML_KEM_768.decaps(unb64(user["dk"]), unb64(meta["wrapped"][rid]["kem_ct"]))
-        wrap = bytes.fromhex(meta["wrapped"][rid]["dek_wrap"])
-        dek = bytes(a ^ b for a, b in zip(hkdf(ss, doc_hash + b"dek-wrap", 32), wrap))
-        plain = aes_gcm_decrypt(dek, ct_blob)
+        # --- officer side (private keys never leave OfficerClient) ---
+        pkg = client_mod.OfficerClient(rid, self.root).decrypt_and_attest(
+            ct_blob, wrapped, doc_hash, self.ledger.salt, dpi, alpha, mode)
+        session_id = bytes.fromhex(pkg["session_id"])
+        commit = bytes.fromhex(pkg["pn_commit"])
+        payload, att_sig = unb64(pkg["payload"]), unb64(pkg["sig"])
+        marked, stats = pkg["marked_pdf"], pkg["watermark"]
 
-        session_id = secrets.token_bytes(16)
-        pn = derive_pn(ss, doc_hash, session_id)
-        commit = pn_commitment(pn, self.ledger.salt)
-        marked, stats = mark_pdf(plain, pn, None, dpi, alpha)
-
-        payload = pack_payload_v1(doc_hash, session_id, commit, int(time.time()))
-        att_sig = ML_DSA_65.sign(unb64(user["sk"]), payload)
-        event = {"doc_id": doc_id, "rid": rid, "session_id": session_id.hex(),
-                 "pn_commit": commit.hex(), "payload": b64(payload), "sig": b64(att_sig),
-                 "client_ts": int(time.time())}
+        # --- server side: verify first, append second ---
+        try:
+            reg_pk = self.authority.registry[rid]["pk"]
+        except KeyError:
+            raise KeyError(f"unknown recipient {rid}")
+        if not ML_DSA_65.verify(reg_pk, payload, att_sig):
+            raise ValueError("attestation signature invalid against registered key — refused")
+        event = {"doc_id": doc_id, "rid": rid, "session_id": pkg["session_id"],
+                 "pn_commit": pkg["pn_commit"], "payload": pkg["payload"],
+                 "sig": pkg["sig"], "client_ts": pkg["client_ts"]}
         res = self.ledger.append("attest", event)
         if not res["ack"]:
             raise RuntimeError("ledger did not ACK attestation — RENDER REFUSED")
@@ -327,6 +388,11 @@ class TraceSealSystem:
         out_name = f"{rid}_{doc_id}_{session_id.hex()[:8]}.pdf"
         with open(os.path.join(self.users_dir, out_name), "wb") as f:
             f.write(marked)
+        # the copy is RELEASED only now (render gate held it until ledger ACK):
+        # this row is the canonical DECRYPTION_RELEASED event (§55).
+        self.ledger.append("DECRYPTION_RELEASED", {
+            "doc_id": doc_id, "rid": rid, "session_id": session_id.hex(),
+            "attest_seq": res["seq"], "saved_as": out_name})
         return {
             "rid": rid, "doc_id": doc_id, "session_id": session_id.hex(),
             "pn_commit": commit.hex()[:16] + "…",
@@ -352,6 +418,8 @@ class TraceSealSystem:
         """
         case_id = case_id or "CASE-" + secrets.token_hex(3).upper()
         doc_ids = [doc_id] if doc_id else list(self.documents)
+        self.ledger.append("TRACE_STARTED", {"case": case_id,
+                                             "doc_scope": doc_ids})
         best = None
         skipped_docs = []
         checkpoint_note = None
@@ -376,7 +444,10 @@ class TraceSealSystem:
                 if ss_extra is not None:
                     recovery_ready.add(rid)
                 self.ledger.append("escrow_audit", {"case": case_id, "rid": rid,
-                                                    "released_by": "tracer", "policy": "2-of-3",
+                                                    "recipient_scope": rid,
+                                                    "released_by": "tracer",
+                                                    "policy": "2-of-3",
+                                                    "authorization": "tracer-escrow",
                                                     "doc_id": did})
                 pns = []
                 for s in sess:

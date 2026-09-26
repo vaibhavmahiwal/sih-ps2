@@ -28,9 +28,9 @@ def _merkle_root(hashes):
 class LedgerNode:
     """One replica. Persists rows to JSON; verifies its own chain on every read."""
 
-    def __init__(self, node_id: int, dirpath: str):
+    def __init__(self, node_id: int, dirpath: str, fname: str = None):
         self.node_id = node_id
-        self.path = os.path.join(dirpath, f"node{node_id}.json")
+        self.path = os.path.join(dirpath, fname or f"node{node_id}.json")
         self.rows = []
         self.checkpoints = []
         self.online = True
@@ -177,6 +177,14 @@ class RemoteLedgerNode:
     def append_checkpoint(self, cp: dict) -> dict:
         return self._op("append_checkpoint", cp=cp)
 
+    def identity(self) -> dict:
+        """This node's independent identity (id + ML-DSA public key)."""
+        return self._op("identity")
+
+    def vote_checkpoint(self, root: str, up_to: int) -> dict:
+        """Ask the node process to countersign a checkpoint it stores."""
+        return self._op("vote_checkpoint", root=root, up_to=up_to)
+
     def set_state(self, rows: list, checkpoints: list) -> dict:
         return self._op("set_state", rows=rows, checkpoints=checkpoints)
 
@@ -213,6 +221,26 @@ class LedgerNetwork:
 
     QUORUM = 2
 
+    # Canonical DLT event types (PROMPT_SIH §55). Rows are canonicalized
+    # (sort_keys JSON) before hashing/signing. Some flows keep their historic
+    # row-type names; the mapping below is authoritative:
+    #   attest == DECRYPTION_ATTESTED · trace == TRACE_COMPLETED ·
+    #   escrow_audit == ESCROW_ACCESS · publish == DOCUMENT_PUBLISHED ·
+    #   distribute == DOCUMENT_DISTRIBUTED · enroll == OFFICER_KEY_ENROLLED.
+    EVENT_TYPES = (
+        "OFFICER_CREATED", "OFFICER_RENEWED", "OFFICER_REVOKED",
+        "DOCUMENT_PUBLISHED", "publish",
+        "DOCUMENT_DISTRIBUTED", "distribute",
+        "DECRYPTION_ATTESTED", "attest",
+        "DECRYPTION_RELEASED",
+        "station_receipt", "policy_set", "decrypt_denied",
+        "TRACE_STARTED", "trace", "TRACE_COMPLETED",
+        "ESCROW_ACCESS", "escrow_audit",
+        "escrow_request", "escrow_approval", "escrow_release",
+        "case_event", "checkpoint_export", "replay_detected",
+        "enroll",
+    )
+
     def __init__(self, authority, dirpath: str, distributed: dict = None):
         """Embedded (default): 3 LedgerNode objects in-process — what the
         tests and run_demo exercise. Distributed: {"ports": [p0,p1,p2],
@@ -246,7 +274,28 @@ class LedgerNetwork:
         return [sys.executable,
                 os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "node_server.py"),
-                "--node", str(i), "--dir", self.dirpath, "--port", str(port)]
+                "--node", str(i), "--dir", self._node_dir(i),
+                "--port", str(port)]
+
+    def _node_dir(self, i: int) -> str:
+        """Per-node subdirectory (§27): ledger/node-a|node-b|node-c, each with
+        its own node.json + identity.json. Adopted one-way from legacy flat
+        node{i}.json files so existing stores upgrade in place."""
+        names = (self.distributed or {}).get("nodenames",
+                                             ["node-a", "node-b", "node-c"])
+        d = os.path.join(self.dirpath, names[i])
+        os.makedirs(d, exist_ok=True)
+        if not os.path.exists(os.path.join(d, "node.json")):
+            legacy = os.path.join(self.dirpath, f"node{i}.json")
+            if os.path.exists(legacy):
+                # MOVE (not copy): exactly one live copy must exist, or
+                # embedded-flat and distributed-subdir stores silently fork.
+                try:
+                    os.replace(legacy, os.path.join(d, "node.json"))
+                except Exception:
+                    import shutil
+                    shutil.copy2(legacy, os.path.join(d, "node.json"))
+        return d
 
     def _spawn_one(self, i: int):
         root = (self.distributed or {}).get("root") or os.getcwd()
@@ -367,6 +416,8 @@ class LedgerNetwork:
         cp = {"up_to_seq": up_to, "root": root, "sigs": sigs}
         if isinstance(n, RemoteLedgerNode):
             try:
+                v = n.vote_checkpoint(root, up_to)
+                cp["node_votes"] = {v["id"]: v["sig"]}
                 n.append_checkpoint(cp)
             except NodeUnreachable:
                 pass  # dead replica misses this checkpoint; heal covers it
@@ -682,9 +733,17 @@ class LedgerNetwork:
                 nrows, ncps = len(n.rows), len(n.checkpoints)
             except NodeUnreachable:
                 nrows, ncps = "?", "?"
-            per[f"node{n.node_id}"] = {"online": n.online, "rows": nrows,
-                                       "checkpoints": ncps,
-                                       "chain_ok": v.get("ok"), "why": v.get("why")}
+            entry = {"online": n.online, "rows": nrows,
+                     "checkpoints": ncps,
+                     "chain_ok": v.get("ok"), "why": v.get("why")}
+            if isinstance(n, RemoteLedgerNode):
+                try:
+                    ident = n.identity()
+                    entry["node_id"] = ident["id"]
+                    entry["node_key"] = ident["pk"][:16] + "…"
+                except NodeUnreachable:
+                    entry["node_id"] = f"NODE-{n.node_id}?"
+            per[f"node{n.node_id}"] = entry
         online_n = sum(1 for n in self.nodes if self._up(n))
         try:
             cps = self.nodes[0].checkpoints

@@ -160,6 +160,20 @@ class RotateReq(BaseModel):
     reason: str = "scheduled rotation"
 
 
+class OfficerCreateReq(BaseModel):
+    token: str
+    navy_id: str
+    name: str
+    rank: str = "—"
+    lifetime_days: int = 365
+
+
+class OfficerSelectReq(BaseModel):
+    token: str
+    navy_id: str
+    reason: str = ""
+
+
 class RevokeReq(BaseModel):
     token: str
     rid: str
@@ -173,6 +187,18 @@ class BatchReq(BaseModel):
 
 
 # ------------------------------------------------------------------ public
+# DEMO MODE (§40): attack-simulation endpoints (tamper, process kill/restart,
+# recovery drill) exist for the SIH demo and are ON by default with a visible
+# banner. Set TRACESEAL_DEMO=0 in production: they 403, everything else works.
+DEMO_MODE = os.environ.get("TRACESEAL_DEMO", "1") == "1"
+
+
+def demo_required():
+    if not DEMO_MODE:
+        raise HTTPException(403, "demo attack simulation is disabled "
+                                 "(TRACESEAL_DEMO=0) — healing/verify stay available")
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
@@ -181,6 +207,25 @@ def index():
 @app.get("/app")
 def app_view():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
+
+
+@app.get("/officer")
+def officer_view():
+    """Officer app: login → dashboard → send/receive/decrypt (§49)."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "officer.html"))
+
+
+@app.get("/authority")
+def authority_view():
+    """Forensic Authority app: officers, investigations, documents, health (§49)."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "authority.html"))
+
+
+@app.get("/lab")
+def lab_view():
+    """Advanced forensic console (attack matrix, raw ledger feed) — the
+    engineer view behind the authority dashboard."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "lab.html"))
 
 
 @app.get("/guide")
@@ -218,6 +263,7 @@ def api_status():
 
     st["copies"] = _recent(USERS_DIR)
     st["leaks"] = _recent(LEAKS_DIR)
+    st["demo_mode"] = DEMO_MODE
     st["audit"] = audit_verify()
     return st
 
@@ -277,9 +323,23 @@ def api_health():
 
 
 @app.get("/api/upload_demo")
+def api_upload_demo_get(token: str = ""):
+    return _upload_demo(token)
+
+
 @app.post("/api/upload_demo")
-def api_upload_demo():
-    """Publish the built-in classified demo brief (same asset as demo/run_demo.py)."""
+def api_upload_demo_post(req: dict):
+    return _upload_demo(req.get("token", ""))
+
+
+def _upload_demo(token: str):
+    """Publish the built-in classified demo brief (same asset as demo/run_demo.py).
+    Authenticated callers need publish permission; bare calls are demo-mode
+    convenience (disabled with TRACESEAL_DEMO=0)."""
+    if token:
+        guard(token, "publish")
+    elif not DEMO_MODE:
+        raise HTTPException(403, "demo conveniences are disabled (TRACESEAL_DEMO=0)")
     from demo.run_demo import fitz_make_pdf
     return CORE.publish("classified_mission_brief.pdf", fitz_make_pdf())
 
@@ -421,6 +481,121 @@ def api_escrow_list(token: str):
     return {"requests": list(CORE.escrow_board.view().values())}
 
 
+# ------------------------------------------------------------------ officer app (RBAC: OFFICER)
+class OfficerLoginReq(BaseModel):
+    navy_id: str
+    password: str
+
+
+@app.post("/api/officer/login")
+def api_officer_login(req: OfficerLoginReq):
+    try:
+        return CORE.officer_login(req.navy_id, req.password)
+    except PermissionError as e:
+        raise HTTPException(401, str(e))
+
+
+@app.post("/api/officer/send")
+def api_officer_send(token: str = Form(...), name: str = Form("classified.pdf"),
+                     recipients: str = Form(""),
+                     file: UploadFile = File(...)):
+    """Officer SEND (§14): sender identity comes from the TOKEN, never from
+    client fields (§74). One ciphertext, KEM-wrap per recipient."""
+    ident = guard(token, "send")
+    data = file.file.read()
+    if data[:5] != b"%PDF-":
+        raise HTTPException(400, "only PDF documents are accepted")
+    try:
+        return CORE.send_document(ident["user"], name or file.filename, data,
+                                  [r for r in recipients.split(",") if r.strip()])
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+
+
+@app.get("/api/officer/received")
+def api_officer_received(token: str):
+    """Inbox for the LOGGED-IN officer (§17, §51): sender + status only,
+    never other recipients' identities (§52)."""
+    ident = guard(token, "receive")
+    return CORE.inbox(ident["user"])
+
+
+@app.post("/api/officer/decrypt")
+def api_officer_decrypt(req: dict):
+    """Decrypt own copy: rid resolved from the token (§74-75)."""
+    ident = guard(req.get("token", ""), "decrypt")
+    try:
+        d = CORE.decrypt(req["doc_id"], ident["user"])
+        if d.get("denied"):
+            raise HTTPException(403, f"{d['code']}: {d['why']}")
+        return d
+    except KeyError as e:
+        raise HTTPException(404, f"not distributed / unknown: {e}")
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(409, f"decrypt failed ({e})")
+
+
+@app.get("/api/officer/profile")
+def api_officer_profile(token: str):
+    """Own profile only: name/rank/status/expiry/public-key fingerprint (§50)."""
+    ident = guard(token, "mine")
+    try:
+        return CORE.officers.view(ident["user"])
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+# ------------------------------------------------------------------ officers (RBAC: authority only)
+@app.post("/api/officers")
+def api_officer_create(req: OfficerCreateReq):
+    """Forensic Authority creates an officer (name/rank/365-day validity).
+    Cryptographic enrollment is a separate step (Enroll)."""
+    guard(req.token, "officers")
+    try:
+        return CORE.create_officer(req.navy_id, req.name, req.rank,
+                                   ident_user(req.token))
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/officers")
+def api_officers_list(token: str):
+    guard(token, "officers")
+    return {"officers": CORE.list_officers()}
+
+
+@app.get("/api/officers/{navy_id}")
+def api_officer_get(navy_id: str, token: str):
+    ident = guard(token, "officers")
+    # officers may view their OWN profile; the authority may view any
+    try:
+        prof = CORE.officers.view(navy_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    return prof
+
+
+@app.post("/api/officers/{navy_id}/renew")
+def api_officer_renew(navy_id: str, req: OfficerSelectReq):
+    guard(req.token, "officers")
+    try:
+        return CORE.renew_officer(navy_id, ident_user(req.token))
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/officers/{navy_id}/revoke")
+def api_officer_revoke(navy_id: str, req: OfficerSelectReq):
+    guard(req.token, "officers")
+    try:
+        return CORE.revoke_officer(navy_id, ident_user(req.token),
+                                   req.reason or "authority decision")
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
 # ------------------------------------------------------------------ keys lifecycle (RBAC)
 @app.get("/api/keys")
 def api_keys(token: str):
@@ -489,6 +664,7 @@ def api_recipient_dashboard(rid: str, token: str):
 @app.post("/api/tamper")
 def api_tamper(req: TamperReq):
     guard(req.token, "heal")
+    demo_required()
     net = SYSTEM.ledger
     n = max(0, min(2, req.node))
     if req.kind == "delete":
@@ -518,6 +694,7 @@ def api_node_kill(req: dict):
     """SIGKILL a ledger node PROCESS (heal perm) — the live-failure demo.
     Embedded ledgers have no processes: 409 with guidance."""
     guard(req.get("token", ""), "heal")
+    demo_required()
     net = SYSTEM.ledger
     if not getattr(net, "distributed", None):
         raise HTTPException(409, "embedded ledger has no OS processes — "
@@ -529,6 +706,7 @@ def api_node_kill(req: dict):
 def api_node_restart(req: dict):
     """Respawn a killed node process and heal it from quorum (heal perm)."""
     guard(req.get("token", ""), "heal")
+    demo_required()
     net = SYSTEM.ledger
     if not getattr(net, "distributed", None):
         raise HTTPException(409, "embedded ledger has no OS processes — "
@@ -564,6 +742,7 @@ def api_ledger_health(token: str):
 @app.post("/api/recovery/test")
 def api_recovery_test(req: dict):
     guard(req.get("token", ""), "heal")
+    demo_required()
     return CORE.recovery_test()
 
 
@@ -668,7 +847,16 @@ def api_user_file(name: str, token: str = ""):
 
 
 @app.get("/api/file/leaks/{name}")
-def api_leak_file(name: str):
+def api_leak_file(name: str, token: str = ""):
+    # leak artifacts are case evidence (§43): a token with trace or
+    # evidence_upload permission is required (UI appends it automatically).
+    if token:
+        try:
+            guard(token, "trace")
+        except HTTPException:
+            guard(token, "evidence_upload")
+    else:
+        raise HTTPException(401, "evidence download requires login")
     p = os.path.join(LEAKS_DIR, os.path.basename(name))
     if not os.path.exists(p):
         raise HTTPException(404, "no such file")

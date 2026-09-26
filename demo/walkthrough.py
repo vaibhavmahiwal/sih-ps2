@@ -47,7 +47,7 @@ step(1, "PUBLISH — upload the classified brief",
      "Original PDF is sealed with AES-256-GCM under a random DEK. The DEK itself never touches disk unsealed — "
      "it is sealed under the AUTHORITY's ML-KEM-768 key (at-rest hardening). Clean 150-dpi reference renders "
      "are stored per page: the tracer's trusted geometry source.")
-r = call("/api/upload_demo")
+r = call("/api/upload_demo", authed({}))
 doc_id = r["doc_id"]
 print(f"  doc_id={doc_id}  doc_hash={r['doc_hash']}  content-encryption={r['aes']}")
 print(f"  DEK at rest: ML-KEM-sealed ciphertext (open the .dek file — it's not a key)")

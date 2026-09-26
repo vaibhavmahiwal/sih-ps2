@@ -40,7 +40,7 @@ def authed(body):
     body["token"] = TOK
     return body
 
-r = call("/api/upload_demo")
+r = call("/api/upload_demo", authed({}))
 doc_id = r["doc_id"]
 check("upload_demo", doc_id.startswith("DOC-"), r["doc_hash"])
 

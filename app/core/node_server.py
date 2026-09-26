@@ -15,6 +15,7 @@ Ops: ping, replicate, verify, merkle_root, last_hash, get_state, set_state,
      tamper_truncate.
 """
 import argparse
+import base64
 import json
 import os
 import sys
@@ -25,9 +26,31 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from dilithium_py.ml_dsa import ML_DSA_65
+
 from app.core.ledger import LedgerNode
 
 NODE = None
+NODE_ID_KEYS = None  # (id, pk, sk): this node's independent identity key material
+
+
+def _identity(dirpath: str, node_id: int):
+    """Per-node ML-DSA identity keypair (§31): separate key files per node,
+    generated once, 0600. Production: separate machines/HSMs."""
+    os.makedirs(dirpath, exist_ok=True)
+    ipath = os.path.join(dirpath, "identity.json")
+    if os.path.exists(ipath):
+        d = json.load(open(ipath))
+        return d["id"], base64.b64decode(d["pk"]), base64.b64decode(d["sk"])
+    pk, sk = ML_DSA_65.keygen()
+    with open(ipath, "w") as f:
+        json.dump({"id": f"NODE-{node_id}", "pk": base64.b64encode(pk).decode(),
+                   "sk": base64.b64encode(sk).decode()}, f)
+    try:
+        os.chmod(ipath, 0o600)
+    except Exception:
+        pass
+    return f"NODE-{node_id}", pk, sk
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -64,6 +87,18 @@ class Handler(BaseHTTPRequestHandler):
             if op == "ping":
                 return self._send({"ok": True, "node": NODE.node_id,
                                    "rows": len(NODE.rows)})
+            if op == "identity":
+                nid, pk, _sk = NODE_ID_KEYS
+                return self._send({"ok": True, "id": nid,
+                                   "pk": base64.b64encode(pk).decode()})
+            if op == "vote_checkpoint":
+                # the node's own countersignature over a checkpoint it stores:
+                # independent node identity visibly backing the checkpoint.
+                nid, _pk, sk = NODE_ID_KEYS
+                msg = bytes.fromhex(req["root"]) + int(req["up_to"]).to_bytes(8, "little")
+                return self._send({"ok": True, "id": nid,
+                                   "sig": base64.b64encode(
+                                       ML_DSA_65.sign(sk, msg)).decode()})
             if op == "replicate":
                 return self._send({"ok": True,
                                    "accepted": NODE.replicate(req["row"])})
@@ -111,13 +146,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global NODE
+    global NODE, NODE_ID_KEYS
     ap = argparse.ArgumentParser()
     ap.add_argument("--node", type=int, required=True)
     ap.add_argument("--dir", required=True)
     ap.add_argument("--port", type=int, required=True)
     args = ap.parse_args()
-    NODE = LedgerNode(args.node, args.dir)
+    os.makedirs(args.dir, exist_ok=True)
+    NODE = LedgerNode(args.node, args.dir, fname="node.json")
+    NODE_ID_KEYS = _identity(args.dir, args.node)
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"node{args.node} live on 127.0.0.1:{args.port} "
           f"({len(NODE.rows)} rows)", flush=True)

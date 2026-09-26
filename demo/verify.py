@@ -36,6 +36,28 @@ from dilithium_py.ml_dsa import ML_DSA_65
 from app.core.ledger import LedgerNode
 
 
+def _load_authority(store: str) -> dict:
+    """Read authority key material in to_dict shape from split files
+    (authority/AUT{1,2,3}.json + meta.json) or the legacy authority.json."""
+    import base64
+    adir = os.path.join(store, "authority")
+    keys, reg, escrow, ek, dk = [], {}, {}, None, None
+    if os.path.isdir(adir) and all(
+            os.path.exists(os.path.join(adir, f"AUT{i}.json")) for i in (1, 2, 3)):
+        for i in (1, 2, 3):
+            d = json.load(open(os.path.join(adir, f"AUT{i}.json")))
+            keys.append({"id": d["id"], "pk": d["pk"], "sk": d["sk"]})
+            ek, dk = d["ek"], d["dk"]
+        try:
+            m = json.load(open(os.path.join(adir, "meta.json")))
+            escrow, reg = m.get("escrow", {}), m.get("registry", {})
+        except Exception:
+            pass
+        return {"keys": keys, "ek": ek, "dk": dk,
+                "escrow": escrow, "registry": reg}
+    return json.load(open(os.path.join(store, "authority.json")))
+
+
 def fail(msg):
     print(f"  {'':22s}INVALID — {msg}")
     return False
@@ -76,7 +98,7 @@ def main():
     row, ev = atts[0]
     line("Ledger event", True, f"seq {row['seq']} on node0")
     # --- recipient key + ML-DSA signature -----------------------------------
-    auth = json.load(open(os.path.join(store, "authority.json")))
+    auth = _load_authority(store)
     reg = {k: (base64.b64decode(v["pk"]), base64.b64decode(v["ek"]))
            for k, v in auth["registry"].items()}
     rid = ev["rid"]

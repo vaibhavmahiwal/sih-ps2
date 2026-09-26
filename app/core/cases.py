@@ -139,11 +139,14 @@ class CaseManager:
                      evidence_id=evidence_id, action=action)
 
     # ------------------------------------------------------------------ results
-    def attach_trace(self, case_id: str, trace: dict, proof: dict) -> dict:
+    def attach_trace(self, case_id: str, trace: dict, proof: dict,
+                     identity: dict = None) -> dict:
         self._load()  # cross-process freshness: file is source of truth
         rec = self.cases[case_id]
         rec["trace"] = trace
         rec["proof"] = proof
+        if identity:
+            rec["identity"] = identity
         verdict = trace.get("verdict", "UNATTRIBUTED")
         rec["final_status"] = verdict
         state = "ATTRIBUTED" if verdict == "ATTRIBUTED" else "UNATTRIBUTED"
@@ -174,6 +177,8 @@ class CaseManager:
         """The complete machine-verifiable evidence package for one case."""
         self._load()  # cross-process freshness: file is source of truth
         c = self.cases[case_id]
+        t = c.get("trace") or {}
+        best = t.get("best") or {}
         bundle = {
             "case_id": case_id,
             "investigator": c["investigator"],
@@ -182,6 +187,11 @@ class CaseManager:
             "state": c["state"],
             "final_status": c.get("final_status"),
             "document": None,
+            "identity": c.get("identity"),  # navy_id/name/rank/key_id (§38)
+            "verdict": t.get("verdict"),
+            "attributed_session": best.get("session"),
+            "authoritative_time": (c.get("proof") or {}).get("station"),
+            "conclusion": self._conclusion(c),
             "evidence": [{
                 "evidence_id": e["evidence_id"],
                 "original_filename": e["original_filename"],
@@ -197,6 +207,20 @@ class CaseManager:
             "chain_summary": self.ledger.nodes[0].verify(),
         }
         return bundle
+
+    @staticmethod
+    def _conclusion(c: dict) -> str:
+        """§67 language: association, never physical proof."""
+        t = c.get("trace") or {}
+        best = t.get("best") or {}
+        if t.get("verdict") == "ATTRIBUTED":
+            ident = c.get("identity") or {}
+            who = ident.get("name") or best.get("recipient", "—")
+            return ("Cryptographically verified association between the leaked "
+                    f"watermark and the authenticated decryption event of {who} "
+                    f"(session {best.get('session', '—')}, z={best.get('z', '—')}σ).")
+        return ("No attribution: evidence insufficient for a verified "
+                "association (UNATTRIBUTED — never a forced accusation).")
 
     # ------------------------------------------------------------------ reports
     def export_json(self, case_id: str) -> str:
@@ -248,6 +272,14 @@ class CaseManager:
         line(f"Reason / incident: {c['reason']}", 10)
         line(f"State: {c['state']}    Final status: {c.get('final_status')}", 10, bold=True)
         line(f"Document: {c.get('doc_id') or '—'}", 10)
+        ident = c.get("identity") or {}
+        if ident:
+            line(f"Recipient: {ident.get('name','—')}    Navy ID: {ident.get('navy_id','—')}", 10, bold=True)
+            line(f"Rank: {ident.get('rank','—')}    Key: {ident.get('key_id','—')}", 9.5)
+        st = (c.get("proof") or {}).get("station") or {}
+        if st:
+            line(f"Decryption event: ledger seq {st.get('seq')}    "
+                 f"Authoritative time: {time.strftime('%d %b %Y %H:%M:%S', time.localtime(st.get('appended_at', 0)))}", 9.5)
         y += 6
         head("1. EVIDENCE — CHAIN OF CUSTODY", 11)
         for e in c["evidence"]:
@@ -279,6 +311,7 @@ class CaseManager:
         y += 8
         line(f"FINAL STATUS: {c.get('final_status') or c['state']}", 12, bold=True,
              color=(0.05, 0.45, 0.2) if c.get("final_status") == "ATTRIBUTED" else (0.55, 0.4, 0.05))
+        line(f"Conclusion: {b.get('conclusion', '')}", 9)
 
         out = os.path.join(REPORT_DIR, f"TraceSeal_Forensic_Report_{case_id}.pdf")
         doc.subset_fonts()
