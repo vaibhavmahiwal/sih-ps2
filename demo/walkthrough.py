@@ -54,11 +54,12 @@ print(f"  DEK at rest: ML-KEM-sealed ciphertext (open the .dek file — it's not
 
 step(2, "ENROLL recipients A, B, C",
      "Each recipient gets REAL post-quantum keypairs generated on this machine: ML-DSA-65 (signing) + "
-     "ML-KEM-768 (encapsulation). Private keys stay in storage/users/<rid>.json; only public keys are registered. "
-     "No simulation — FIPS 203/204.")
+     "ML-KEM-768 (encapsulation). Private keys exist only sealed under the officer's keystore password "
+     "(scrypt + AES-256-GCM); only public keys are registered. No simulation — FIPS 203/204.")
+PW = {rid: f"walk-{rid}-keystore" for rid in ("A", "B", "C")}
 for rid in ("A", "B", "C"):
-    call("/api/enroll", authed({"rid": rid}))
-    print(f"  {rid}: enrolled — ML-DSA-65 + ML-KEM-768 keypairs generated")
+    call("/api/enroll", authed({"rid": rid, "password": PW[rid]}))
+    print(f"  {rid}: enrolled — ML-DSA-65 + ML-KEM-768 keypairs generated, sealed")
 
 step(3, "DISTRIBUTE to B (envelope encryption)",
      "Authority encapsulates fresh for B: ss_i never leaves the KEM module and is sealed 2-of-3 (Shamir) for "
@@ -74,7 +75,7 @@ step(4, "B DECRYPTS — the attestation + render gate",
      "density-auto alpha, PSNR ~44 dB). B signs a canonical 90-byte attestation with their ML-DSA-65 key. "
      "RENDER GATE: the PDF is only released AFTER the ledger ACKs (2-of-3) — no ACK, no leakable pixels. "
      "The station then co-signs the trusted time (payload v2).")
-d = call("/api/decrypt", authed({"doc_id": doc_id, "rid": "B"}))
+d = call("/api/decrypt", authed({"doc_id": doc_id, "rid": "B", "password": PW["B"]}))
 print(f"  copy released : {d['saved_as']}")
 print(f"  session       : {d['session_id'][:16]}…  PN-commit {d['pn_commit']}")
 print(f"  watermark     : {d['watermark']['psnr_db']} dB · {d['watermark']['cells']} cells · "
@@ -91,10 +92,18 @@ r = call("/api/leak", authed({"saved_as": saved, "attack": "jpeg30"}))
 print(f"  leaked artifact: {r['leak']}")
 
 step(6, "TRACE — THE MONEY SHOT",
-     "The tracer: (1) releases escrowed ss 2-of-3 — every release audited on-ledger; (2) re-derives EVERY "
+     "The tracer: (1) uses ss released by TWO custodians (each unsealed their own share with their password; "
+     "every release audited on-ledger); (2) re-derives EVERY "
      "candidate's PN from ledger fields (patterns are never stored); (3) applies the SAME ±2px re-sync search "
      "to every candidate (fair); (4) z-scores against a wrong-PN null; (5) verdict needs z ≥ 6σ AND ≥2σ margin "
      "over the runner-up. Then the proof chain: signature → PN commitment → station receipt → checkpoint → margin.")
+case = call("/api/case/create", authed({"reason": "walkthrough leak"}))
+esc = call("/api/escrow/request", authed({"case_id": case["case_id"], "rid": "*", "doc_id": "*",
+                                          "reason": "trace the leaked brief"}))
+for user in ("authority", "authority_head"):
+    tok = call("/api/login", {"username": user, "password": f"{user}_pass"})["token"]
+    call("/api/escrow/approve", {"token": tok, "request_id": esc["request_id"], "password": f"{user}_pass"})
+    print(f"  custodian {user} approved (their password unsealed their share)")
 t = call("/api/trace", authed({"leak_name": r["leak"]}))
 b = t["best"]
 print(f"  VERDICT : {t['verdict']}  →  {b['recipient']} / session {b['session']}")

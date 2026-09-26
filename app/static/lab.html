@@ -231,7 +231,8 @@
 
   <div class="card">
     <h2><span class="n">1</span> Authority · Enroll &amp; Publish</h2>
-    <div class="row"><input id="rid" placeholder="recipient id (e.g. B)" value="B"/></div>
+    <div class="row"><input id="rid" placeholder="recipient id (e.g. B)" value="B"/>
+      <input id="ridPw" type="password" placeholder="keystore password (blank = one-time)"/></div>
     <div class="row">
       <button class="primary" onclick="enroll()">Enroll (ML-DSA-65 + ML-KEM-768)</button>
     </div>
@@ -286,6 +287,7 @@
     <h2><span class="n">3</span> Recipient Decrypt · Render Gate</h2>
     <div class="row">
       <select id="decDoc"></select><select id="decRid"></select>
+      <input id="decPw" type="password" placeholder="officer's keystore password"/>
       <button class="primary" onclick="decrypt()">Decrypt + Watermark</button>
     </div>
     <div id="lastCopy" class="hint">no copies yet — every copy gets a fresh session watermark,
@@ -598,8 +600,12 @@ async function refreshDocs(st){
 
 async function enroll(){
   const rid = $("rid").value.trim().toUpperCase(); if(!rid) return;
-  const r = await api("/api/enroll",{rid});
-  log(`✓ ${rid} enrolled — real ML-DSA-65 + ML-KEM-768 keypairs`, "g"); refresh();
+  const pw = $("ridPw").value;
+  const r = await api("/api/enroll", pw ? {rid, password: pw} : {rid});
+  $("ridPw").value = "";
+  log(`✓ ${rid} enrolled — ML-DSA-65 + ML-KEM-768 keypairs, private keys sealed under the keystore password`, "g");
+  if (r.one_time_password) log(`one-time keystore password for ${rid} (shown once): ${r.one_time_password}`, "c");
+  refresh();
 }
 async function upload(){
   const f = $("pdffile").files[0]; if(!f) return;
@@ -615,7 +621,9 @@ async function loadDemoPdf(){
 async function decrypt(){
   const doc = $("decDoc").value, rid = $("decRid").value; if(!doc||!rid) return;
   log(`⏳ ${rid} decrypting ${doc} — ML-KEM decaps → PN derive → embed → sign → ACK gate…`);
-  const r = await api("/api/decrypt",{doc_id:doc, rid});
+  // keys unlock only with the officer's password (or an officer sign-in)
+  const pw = $("decPw").value;
+  const r = await api("/api/decrypt", pw ? {doc_id:doc, rid, password: pw} : {doc_id:doc, rid});
   $("lastCopy").innerHTML = `<b style="color:var(--green)">GATE ${r.render_gate}</b><br>
     session <b>${r.session_id.slice(0,8)}</b> · PN-commit ${r.pn_commit} ·
     <b>${r.watermark.psnr_db} dB</b> · ${r.watermark.cells} cells · ${r.watermark.mode} α=${r.watermark.alpha}
@@ -721,23 +729,20 @@ async function escReq(){
   $("escReqId").value=r.request_id; log(`✓ escrow ${r.request_id} PENDING — need 2 authority approvals`, "c"); caseRefresh();
 }
 async function escApprove(){
-  // the approver is whoever holds the token: each approval needs that
-  // authority's own sign-in (empty password = approve as the current user)
+  // each approval is one custodian signing in with THEIR password, which
+  // unseals their custodian key and opens their escrow share
   const u=$("escUser").value.trim(), p=$("escPass").value;
-  let tok=TOK;
-  if(p){
-    const l=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({username:u,password:p})});
-    const lj=await l.json();
-    if(!l.ok){ log(`✗ approver sign-in refused: ${lj.detail||l.status}`, "r"); return; }
-    tok=lj.token;
-  }
+  if(!u||!p){ log("✗ enter the approving custodian's username and password", "r"); return; }
+  const l=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({username:u,password:p})});
+  const lj=await l.json();
+  if(!l.ok){ log(`✗ approver sign-in refused: ${lj.detail||l.status}`, "r"); return; }
   const r=await fetch("/api/escrow/approve",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({request_id:$("escReqId").value, token:tok})});
+    body:JSON.stringify({request_id:$("escReqId").value, token:lj.token, password:p})});
   const j=await r.json();
   if(!r.ok){ log(`✗ approval refused: ${j.detail||r.status}`, "r"); return; }
   $("escPass").value="";
-  log(`✓ approval by ${p?u:(ME||{}).user} → ${j.status}`, "g"); caseRefresh();
+  log(`✓ approval by ${u} → ${j.status}${j.release_live ? " · secrets released (memory only)" : ""}`, "g"); caseRefresh();
 }
 async function caseTrace(){
   const id=$("caseSel").value; if(!id) return;

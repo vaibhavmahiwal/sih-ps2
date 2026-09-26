@@ -23,8 +23,7 @@ from .attacklab import AttackLab, perf_benchmarks
 from .cases import EVIDENCE_DIR, CaseManager
 from .crypto import Authority, derive_pn, hkdf, pack_payload_v1, pn_commitment
 from .escrow import EscrowBoard
-from .keys import (KeyRegistry, has_sealed_keys, seal_blob, open_blob,
-                   unwrap_user_private_key, wrap_user_private_key)
+from .keys import KeyRegistry, seal_blob, open_blob
 
 
 def mint_officer_token(navy_id: str) -> dict:
@@ -85,17 +84,49 @@ class TraceSealCore:
         if not gate["ok"]:
             audit.record("LOGIN_FAILURE", nid, why=gate["code"])
             raise PermissionError(f"login refused: {gate['why']}")
-        if not has_sealed_keys(nid):
+        from .client import VAULT, has_keystore
+        if not has_keystore(nid, self.sys.root):
             audit.record("LOGIN_FAILURE", nid, why="not enrolled")
             raise PermissionError("officer has no sealed keys — not enrolled")
         try:
-            unwrap_user_private_key(nid, password)
+            # the only way officer keys reach memory: their own password
+            VAULT.unlock(nid, password, self.sys.root, ttl=rbac.ROLE_TOKEN_TTL)
         except Exception:
             audit.record("LOGIN_FAILURE", nid, why="bad credential")
             raise PermissionError("bad credentials")
         audit.record("LOGIN_SUCCESS", nid, role="OFFICER")
-        audit.record("KEYSTORE_UNLOCKED", nid, action="officer login")
+        audit.record("KEYSTORE_UNLOCKED", nid, action="officer login (in memory, token lifetime)")
         return mint_officer_token(nid)
+
+    def officer_logout(self, navy_id: str) -> dict:
+        from .client import VAULT
+        VAULT.lock(navy_id, self.sys.root)
+        audit.record("KEYSTORE_LOCKED", navy_id, action="officer sign-out")
+        return {"locked": True}
+
+    def change_password(self, username: str, role: str, old: str, new: str) -> dict:
+        """Change an account password. For an officer this re-seals their
+        keystore; for an escrow custodian it re-seals the custodian key, so the
+        bootstrap development password stops working everywhere."""
+        if len(new or "") < 10:
+            raise ValueError("use at least 10 characters")
+        resealed = []
+        if role == "OFFICER":
+            from .client import reseal_keystore
+            try:
+                reseal_keystore(username, old, new, self.sys.root)
+            except PermissionError:
+                raise PermissionError("current password is wrong")
+            resealed.append("officer keystore")
+        else:
+            rbac.change_password(username, old, new)  # raises PermissionError
+            aid = self.sys.authority.custodian_for_user(username)
+            if aid:
+                self.sys.authority.reseal_custodian(aid, old, new)
+                self.sys._save_state()
+                resealed.append(f"custodian key {aid}")
+        audit.record("PASSWORD_CHANGED", username, resealed=resealed)
+        return {"changed": True, "resealed": resealed}
 
     def create_officer(self, navy_id: str, name: str, rank: str,
                        authority_id: str = "FORENSIC_AUTHORITY") -> dict:
@@ -139,22 +170,12 @@ class TraceSealCore:
         sealing, and RETURNED (store it — it is the only way to unseal). A
         predictable default would make the seal theater, so there isn't one.
         """
-        res = self.sys.enroll(rid)
+        # keys are generated, sealed under the password and dropped from
+        # memory: the officer unlocks them by signing in
+        res = self.sys.enroll(rid, password, keep_unlocked=False)
+        one_time = res.pop("one_time_password", None)
         pk = self.sys.authority.registry[rid]["pk"]
         ek = self.sys.authority.registry[rid]["ek"]
-        # seal the officer's private material from THEIR directory (never the
-        # server-side users/ file, which is public-keys-only since §9).
-        # Sealing itself runs inside client.seal_keys: server code never sees
-        # private bytes, it only gets back the status dict.
-        from .client import seal_keys
-        one_time = None
-        try:
-            pw = password or secrets.token_urlsafe(16)
-            if not password:
-                one_time = pw
-            seal_keys(rid, pw, self.sys.root)
-        except Exception:
-            pass
         try:
             self.keyreg.enroll(rid, pk, ek)
         except ValueError:
@@ -179,7 +200,8 @@ class TraceSealCore:
     def keys_view(self) -> dict:
         return self.keyreg.view()
 
-    def rotate_key(self, rid: str, reason: str = "scheduled rotation") -> dict:
+    def rotate_key(self, rid: str, reason: str = "scheduled rotation",
+                   password: str = None) -> dict:
         """ML-DSA/ML-KEM rotation: new ACTIVE keypair; old stays verifiable."""
         from dilithium_py.ml_dsa import ML_DSA_65 as _DSA
         from kyber_py.ml_kem import ML_KEM_768 as _KEM
@@ -191,10 +213,14 @@ class TraceSealCore:
         with open(os.path.join(self.sys.users_dir, f"{rid}.json"), "w") as f:
             json.dump({"pk": base64.b64encode(pk).decode(),
                        "ek": base64.b64encode(ek).decode()}, f)
-        from .client import store_client_keys
-        store_client_keys(rid, sk, dk, pk, ek, self.sys.root)
+        from .client import provision_sealed_keys
+        one_time = None if password else secrets.token_urlsafe(16)
+        provision_sealed_keys(rid, sk, dk, pk, ek, password or one_time, self.sys.root)
+        del sk, dk
         self.sys._save_state()
         audit.record("KEY_ROTATED", rid, key_id=rec["key_id"], reason=reason)
+        if one_time:
+            rec = dict(rec, one_time_password=one_time)
         return rec
 
     def revoke(self, rid: str, reason: str) -> dict:
@@ -305,7 +331,7 @@ class TraceSealCore:
             return {"denied": True, "code": gate["code"], "why": gate["why"]}
         return None
 
-    def decrypt(self, doc_id: str, rid: str, dpi: int = 150) -> dict:
+    def decrypt(self, doc_id: str, rid: str, dpi: int = 150, password: str = None) -> dict:
         """Policy-gated decrypt: officer status, expiry / recipient list /
         max sessions, key registry."""
         meta = self.sys.documents.get(doc_id)
@@ -328,7 +354,7 @@ class TraceSealCore:
                 "doc_id": doc_id, "rid": rid, "code": gate["code"],
                 "why": gate["why"][:100]})
             return {"denied": True, "code": gate["code"], "why": gate["why"]}
-        d = self.sys.decrypt_and_mark(doc_id, rid, dpi=dpi)
+        d = self.sys.decrypt_and_mark(doc_id, rid, dpi=dpi, password=password)
         # explicit session lifecycle record (item 22)
         sid = d["session_id"]
         self.session_log[sid] = {
@@ -421,27 +447,24 @@ class TraceSealCore:
         c = self.cases.get(case_id)
         if not c:
             raise KeyError(f"unknown case {case_id}")
-        approved = [r for r in self.escrow_board.view().values()
-                    if r["case_id"] == case_id and r["status"] == "APPROVED"
-                    and self.escrow_board.release_authorized(r["request_id"])]
-        if not approved:
-            # repeat trace after a successful run: the request is RELEASED but
-            # its 2-of-3 signatures still verify — no new approval round needed.
-            approved = [r for r in self.escrow_board.view().values()
-                        if r["case_id"] == case_id and r["status"] == "RELEASED"
-                        and self.escrow_board.verify_sigs(r["request_id"])]
-        if not approved:
+        release = self.escrow_board.release_for_case(case_id)
+        if release is None:
+            approved = any(r["case_id"] == case_id and r["status"] in ("APPROVED", "RELEASED")
+                           for r in self.escrow_board.view().values())
             raise PermissionError(
-                f"case {case_id} has no APPROVED 2-of-3 escrow request — "
-                "file one and collect 2 AUTHORITY approvals first")
-        req_id = approved[0]["request_id"]
-        first_run = approved[0]["status"] == "APPROVED"
+                f"case {case_id}: escrow was approved earlier, but released secrets live only "
+                "in memory and this station has restarted or the release expired. Two "
+                "custodians must approve again." if approved else
+                f"case {case_id} has no escrow release: file a request and have two "
+                "different custodians approve it with their own passwords")
+        req_id = release.request_id
+        first_run = self.escrow_board.view(req_id).get("status") == "APPROVED"
         ev = next((e for e in c["evidence"] if e["evidence_id"] == evidence_id), None)
         if not ev:
             raise KeyError(f"evidence {evidence_id} not in case")
         path = os.path.join(EVIDENCE_DIR, ev["storage"])
         with open(path, "rb") as f:
-            t = self.sys.trace_leak(f.read(), doc_id, case_id=case_id)
+            t = self.sys.trace_leak(f.read(), doc_id, case_id=case_id, release=release)
         if first_run:
             self.escrow_board.mark_released(req_id)  # consume once; repeats re-verify sigs
         proof = dict(t.get("proof_chain", {}))
@@ -500,7 +523,16 @@ class TraceSealCore:
         return self.cases.export_pdf(case_id)
 
     def case_close(self, case_id: str, by: str, disputed: bool = False) -> dict:
+        self.escrow_board.drop_case(case_id)  # forget released secrets
         return self.cases.close(case_id, by, disputed)
+
+    def lab_release(self):
+        """The engineers' Lab traces only under a live two-custodian release."""
+        r = self.escrow_board.any_active_release()
+        if r is None:
+            raise PermissionError("no live escrow release: open a case and have two "
+                                  "different custodians approve it first")
+        return r
 
     # ================================================================ item 23: correlation
     def correlation(self) -> dict:
@@ -527,7 +559,7 @@ class TraceSealCore:
         return out
 
     # ================================================================ item 11: visualization
-    def visualize(self, leak_name: str, doc_id: str = None) -> dict:
+    def visualize(self, leak_name: str, doc_id: str = None, release=None) -> dict:
         """Why the tracer believes a watermark exists: original page, extracted
         correlation heat, and the per-block score map for the best candidate."""
         leaks_dir = self.sys.leaks_dir
@@ -549,8 +581,8 @@ class TraceSealCore:
             if d != did:
                 continue
             try:
-                ss, _ = self.sys.authority.escrow_release(rid, "viz", "VIZ", did)
-            except Exception:
+                ss, _ = (release or self.lab_release()).get(rid, did)
+            except KeyError:
                 continue
             pns = []
             for s in sess:
@@ -563,22 +595,14 @@ class TraceSealCore:
         # build score images: correlation of each 8x8-block diff with each PN
         out_pages = []
         for pidx, (geo, leak) in enumerate(zip(tracer.geos, leak_pages)):
-            diffs = geo.diffs(leak)
             heat = np.zeros(geo.mask.shape, dtype=np.float64)
             best_scores = {}
             for rid, sessions in candidates.items():
                 for sid_hex, pn in sessions:
-                    signs = bits_to_signs(pn, geo.n)
-                    per_cell = diffs * signs
-                    # accumulate per block
-                    acc = np.zeros(geo.mask.shape, dtype=np.float64)
-                    cnt = np.zeros(geo.mask.shape, dtype=np.float64)
-                    for i, (r, c) in enumerate(zip(geo.rows, geo.cols)):
-                        acc[r, c] += per_cell[i]
-                        cnt[r, c] += 1
-                    with np.errstate(invalid="ignore"):
-                        score = np.where(cnt > 0, acc / np.maximum(cnt, 1), 0)
-                    best_scores[rid] = (float(np.nanmean(score)), score)
+                    # the tracer's own statistic and per-block evidence map
+                    z = tracer.score(leak_pages, pn)
+                    if rid not in best_scores or z > best_scores[rid][0]:
+                        best_scores[rid] = (z, tracer.heatmap(leak, pn, pidx))
             # heatmap of the best candidate
             if best_scores:
                 rid_best = max(best_scores, key=lambda k: best_scores[k][0])
@@ -644,7 +668,7 @@ class TraceSealCore:
     # ================================================================ item 24: batch
     def batch_trace(self, leak_names: list, doc_id: str = None) -> dict:
         paths = [os.path.join(self.sys.leaks_dir, os.path.basename(n)) for n in leak_names]
-        return self.lab.batch_trace(paths, doc_id)
+        return self.lab.batch_trace(paths, doc_id, self.lab_release())
 
     # ================================================================ item 25: perf
     def perf(self) -> dict:

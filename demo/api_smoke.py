@@ -2,6 +2,7 @@
 endpoint in sequence, printing compact PASS/FAIL lines. Run inside the same
 shell that launched uvicorn."""
 import json
+import urllib.error
 import urllib.request
 
 BASE = "http://127.0.0.1:8018"
@@ -44,14 +45,21 @@ r = call("/api/upload_demo", authed({}))
 doc_id = r["doc_id"]
 check("upload_demo", doc_id.startswith("DOC-"), r["doc_hash"])
 
+# keys are sealed under a keystore password at enrollment
+PW = {rid: f"smoke-{rid}-keystore" for rid in ("A", "B", "C")}
 for rid in ("A", "B", "C"):
-    call("/api/enroll", authed({"rid": rid}))
+    call("/api/enroll", authed({"rid": rid, "password": PW[rid]}))
 check("enroll A/B/C", True)
 
 r = call("/api/distribute", authed({"doc_id": doc_id, "rid": "B"}))
 check("distribute B", "wrapped" in r["dek"])
 
-r = call("/api/decrypt", authed({"doc_id": doc_id, "rid": "B"}))
+try:
+    call("/api/decrypt", authed({"doc_id": doc_id, "rid": "B"}))
+    check("sealed keys refuse decrypt without the officer's password", False)
+except urllib.error.HTTPError as e:
+    check("sealed keys refuse decrypt without the officer's password", e.code == 423)
+r = call("/api/decrypt", authed({"doc_id": doc_id, "rid": "B", "password": PW["B"]}))
 check("decrypt + render gate", "RELEASED" in r["render_gate"],
       f"{r['watermark']['psnr_db']} dB, pages {r['watermark']['pages_marked']}")
 saved = r["saved_as"]
@@ -59,6 +67,20 @@ saved = r["saved_as"]
 r = call("/api/leak", authed({"saved_as": saved, "attack": "jpeg30"}))
 check("leak jpeg30", r["leak"].endswith(".pdf"), r["leak"])
 
+try:
+    call("/api/trace", authed({"leak_name": r["leak"]}))
+    check("trace refused without a custodian release", False)
+except urllib.error.HTTPError as e:
+    check("trace refused without a custodian release", e.code == 403)
+# two DIFFERENT custodians approve with their own passwords
+case = call("/api/case/create", authed({"reason": "api smoke"}))
+esc = call("/api/escrow/request", authed({"case_id": case["case_id"], "rid": "*",
+                                          "doc_id": "*", "reason": "smoke trace"}))
+for user in ("authority", "authority_head"):
+    tok = call("/api/login", {"username": user, "password": f"{user}_pass"})["token"]
+    a = call("/api/escrow/approve", {"token": tok, "request_id": esc["request_id"],
+                                     "password": f"{user}_pass"})
+check("two custodians released escrow", a.get("release_live") is True)
 t = call("/api/trace", authed({"leak_name": r["leak"]}))
 check("trace ATTRIBUTED B", t["verdict"] == "ATTRIBUTED" and t["best"]["recipient"] == "B",
       f"z={t['best']['z']}σ, runner-up {t['runner_up_z']}σ, null max {t['null_max_abs_z']}σ")

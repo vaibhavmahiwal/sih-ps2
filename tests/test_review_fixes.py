@@ -7,6 +7,8 @@ import secrets
 
 import pytest
 
+from helpers import dev_release
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = open(os.path.join(ROOT, "app", "server.py"), encoding="utf-8").read()
 
@@ -33,20 +35,23 @@ def test_one_shamir_share_reveals_nothing():
         assert shamir_combine([(1, shares[0]), (3, shares[2])]) == secret
 
 
-def test_duplicate_checkpoint_signer_counts_once():
+def test_duplicate_checkpoint_signer_counts_once(tmp_path):
+    """Checkpoints are signed by the ledger nodes' own keys; one stolen node
+    signature submitted twice must score 1, not 2."""
     from app.core.crypto import Authority
-    a = Authority()
-    root = secrets.token_bytes(32)
-    good = a.sign_checkpoint(root, 5)
-    assert a.verify_checkpoint_with(good) == 2
+    from app.core.ledger import LedgerNetwork
+    net = LedgerNetwork(Authority(), str(tmp_path / "ledger"))
+    for i in range(3):
+        net.append("publish", {"doc_id": f"D{i}"})
+    good = net.checkpoint()
+    assert net.verify_checkpoint(good) >= 2
     stolen = good["sigs"][0]
-    forged = dict(good, sigs=[stolen, dict(stolen)])
-    assert a.verify_checkpoint_with(forged) == 1
+    assert net.verify_checkpoint(dict(good, sigs=[stolen, dict(stolen)])) == 1
 
 
 def test_duplicate_escrow_approval_counts_once(tmp_path, iso, monkeypatch):
     import app.core.escrow as escrow_mod
-    from app.core.crypto import Authority
+    from app.core.crypto import Authority, dev_password
     monkeypatch.setattr(escrow_mod, "REQ_FILE", str(tmp_path / "esc.json"))
 
     class _Ledger:
@@ -54,7 +59,7 @@ def test_duplicate_escrow_approval_counts_once(tmp_path, iso, monkeypatch):
             return {"ack": True}
     board = escrow_mod.EscrowBoard(Authority(), _Ledger())
     r = board.request("CASE-1", "B", "DOC-1", "authority_head", "trace")
-    board.approve(r["request_id"], "authority")
+    board.approve(r["request_id"], "authority", dev_password("authority"))
     rec = board.requests[r["request_id"]]
     rec["approvals"].append(dict(rec["approvals"][0]))  # replay one signature
     board._save()
@@ -81,7 +86,7 @@ def test_released_copies_need_a_signed_in_owner():
 def test_identity_comes_from_the_token_not_the_form():
     assert 'acting_as(ident, req.rid, "decrypt")' in _route_body("/api/decrypt")
     approve = _route_body("/api/escrow/approve")
-    assert 'approve(req.request_id, ident["user"])' in approve
+    assert 'approve(req.request_id, ident["user"], req.password)' in approve
     assert "req.authority_user" not in approve
     assert "req.requester" not in _route_body("/api/escrow/request")
     assert "req.investigator" not in _route_body("/api/case/create")
@@ -114,10 +119,18 @@ def test_second_trace_still_has_checkpoint_coverage(sys_tmp, demo_pdf):
     rb = sys_tmp.decrypt_and_mark(doc, "B")
     leak_b = sys_tmp.simulate_leak(f"{sys_tmp.users_dir}/{rb['saved_as']}", "clean")
     with open(leak_b, "rb") as f:
-        assert sys_tmp.trace_leak(f.read(), case_id="T1")["verdict"] == "ATTRIBUTED"
+        assert sys_tmp.trace_leak(f.read(), case_id="T1", release=dev_release(sys_tmp))["verdict"] == "ATTRIBUTED"
     rc = sys_tmp.decrypt_and_mark(doc, "C")
     leak_c = sys_tmp.simulate_leak(f"{sys_tmp.users_dir}/{rc['saved_as']}", "clean")
     with open(leak_c, "rb") as f:
-        t = sys_tmp.trace_leak(f.read(), case_id="T2")
+        t = sys_tmp.trace_leak(f.read(), case_id="T2", release=dev_release(sys_tmp))
     assert t["verdict"] == "ATTRIBUTED", t.get("verification_failures")
     assert t["best"]["recipient"] == "C"
+
+
+def test_acting_for_another_officer_needs_their_password():
+    """The Lab's ADMIN may act for an officer, but must never borrow that
+    officer's signed-in (unlocked) session: only their password opens the keys."""
+    body = _route_body("/api/decrypt")
+    assert 'rid != ident["user"].upper() and not req.password' in body
+    assert "HTTPException(423" in body

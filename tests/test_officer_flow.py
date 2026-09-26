@@ -9,6 +9,9 @@ def crew(core_tmp):
     core_tmp.create_officer("B", "Bhavna", "Commander", "AUTH")
     core_tmp.enroll("A", password="a-pass")
     core_tmp.enroll("B", password="b-pass")
+    # enrollment leaves keys sealed; each officer's sign-in unlocks them
+    core_tmp.officer_login("A", "a-pass")
+    core_tmp.officer_login("B", "b-pass")
     return core_tmp
 
 
@@ -64,6 +67,7 @@ def test_multi_recipient_sessions_distinct(crew, demo_pdf):
     """PROMPT_SIH §62: B×2 + C×1 → three distinct session watermarks."""
     crew.create_officer("C", "Chetan", "Captain", "AUTH")
     crew.enroll("C", password="c-pass")
+    crew.officer_login("C", "c-pass")
     doc = crew.send_document("A", "ops.pdf", demo_pdf, ["B", "C"])["doc_id"]
     crew.decrypt(doc, "B")
     crew.decrypt(doc, "C")

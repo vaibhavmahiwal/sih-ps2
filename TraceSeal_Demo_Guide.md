@@ -87,17 +87,19 @@ proxy` — this one is *supposed* to fail attribution later (honesty beat).
 
 **What:** The full forensic case: evidence → approval → gated trace → report.
 
-**How** (Investigations tab):
-1. `New investigation` (reason e.g. `suspected forward`) → Refresh → select it.
-2. Leak dropdown = JPEG-30 file → `File leak as evidence` (hash +
-   chain of custody recorded).
-3. Enter escrow reason → `Request escrow` → copy the `ESC-xxx` id.
-4. Approve twice: user `authority`, then `authority2` — two DISTINCT
-   authority slots (the 2-of-3 rule). Try `Run gated trace` BEFORE the
-   approvals to show it refusing with 403 — that refusal IS the demo.
-5. `Run gated trace` → green ATTRIBUTED: recipient, session, z-score,
-   proof chain (signature / chain / Merkle / quorum / escrow).
-6. Screenshot leak → trace → amber UNATTRIBUTED (never false-accuse).
+**How** (Forensic Authority → Investigations, signed in as `authority_head`):
+1. `Open investigation` (reason e.g. `brief found on a public channel`) → it is selected.
+2. Evidence: pick the leaked copy under *Surfaced copies* (or *Simulate a leak*
+   → JPEG 30) → `File as evidence` (hash + chain of custody recorded).
+3. Two-authority approval: enter a reason → `Request approval`.
+4. First custodian: type YOUR password → `Approve as authority_head`. Your password
+   unseals your custodian key and opens only your share of the escrow.
+   Point out: the trace is still locked, because one share reveals nothing.
+5. Second custodian: `authority` / `authority_pass` typed into the second slot →
+   `Sign in and approve`. Two different custodians → secrets released, in memory only.
+6. `Run trace` → ATTRIBUTED on the soundings chart beyond the 6σ safety contour,
+   with officer identity and the plain-language proof chain.
+7. Simulate a screenshot leak → file → trace again → UNATTRIBUTED (never false-accuse).
 7. `Report JSON` / `Report PDF` — the forensic report with identity,
    authoritative timestamp, custody timeline, conclusion.
 

@@ -8,6 +8,8 @@ Static + behavioral guards that must hold on every commit:
   or API error strings
 * no file download without authorization
 """
+
+from helpers import signed_in
 import json
 import os
 import re
@@ -78,7 +80,7 @@ def test_no_secret_paths_served():
 
 
 def test_no_private_material_on_ledger(core_tmp, demo_pdf):
-    core_tmp.enroll("B")
+    signed_in(core_tmp, "B")
     doc = core_tmp.sys.upload_document("p.pdf", demo_pdf)["doc_id"]
     core_tmp.sys.distribute(doc, "B")
     core_tmp.decrypt(doc, "B")
@@ -123,7 +125,7 @@ def test_copy_ttl_purge(core_tmp, demo_pdf, monkeypatch, tmp_path):
     monkeypatch.setattr(svc_mod, "COPY_TTL_SECONDS", 5)
     # reload TTL read happens per call via self.copy_ttl(); patch method too
     core_tmp.sys.copy_ttl = lambda: 5
-    core_tmp.enroll("B")
+    signed_in(core_tmp, "B")
     doc = core_tmp.sys.upload_document("p.pdf", demo_pdf)["doc_id"]
     core_tmp.sys.distribute(doc, "B")
     r = core_tmp.decrypt(doc, "B")
@@ -143,7 +145,7 @@ def test_copy_ttl_purge(core_tmp, demo_pdf, monkeypatch, tmp_path):
 def test_replay_gate_file_backed(core_tmp, demo_pdf, tmp_path):
     """§21 footnote fix: duplicate attestation refused, survives restart."""
     import json
-    core_tmp.enroll("B")
+    signed_in(core_tmp, "B")
     doc = core_tmp.sys.upload_document("p.pdf", demo_pdf)["doc_id"]
     core_tmp.sys.distribute(doc, "B")
     core_tmp.decrypt(doc, "B")

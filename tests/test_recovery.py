@@ -1,6 +1,6 @@
 """test_recovery.py — DR drill, checkpoint export, session log, keystore (items 18/19/22/7/26)."""
-from app.core.keys import (has_sealed_keys, open_blob, seal_blob,
-                           unwrap_user_private_key)
+from app.core.keys import open_blob, seal_blob
+from helpers import signed_in
 
 
 def test_automated_recovery(core_tmp, demo_pdf):
@@ -25,7 +25,7 @@ def test_checkpoint_export_file(core_tmp, demo_pdf):
 
 
 def test_session_lifecycle_logged(core_tmp, demo_pdf):
-    core_tmp.enroll("B")
+    signed_in(core_tmp, "B")
     doc = core_tmp.sys.upload_document("p.pdf", demo_pdf)["doc_id"]
     core_tmp.sys.distribute(doc, "B")
     d = core_tmp.decrypt(doc, "B")
@@ -46,7 +46,15 @@ def test_keystore_seal_roundtrip():
 
 
 def test_enroll_seals_keys(core_tmp):
+    """Enrollment writes a sealed keystore and leaves the keys LOCKED; only the
+    officer's password (sign-in) opens it."""
+    import pytest
+    from app.core.client import VAULT, has_keystore
     core_tmp.enroll("B", password="b-secret")
-    assert has_sealed_keys("B")
-    sk, dk = unwrap_user_private_key("B", "b-secret")
-    assert len(sk) and len(dk)
+    assert has_keystore("B", core_tmp.sys.root)
+    assert not VAULT.is_unlocked("B", core_tmp.sys.root)
+    with pytest.raises(PermissionError):
+        VAULT.unlock("B", "wrong", core_tmp.sys.root)
+    VAULT.unlock("B", "b-secret", core_tmp.sys.root)
+    k = VAULT.get("B", core_tmp.sys.root)
+    assert len(k["sk"]) and len(k["dk"])

@@ -2,7 +2,7 @@
 
 ML-KEM-768 (FIPS 203) key encapsulation, ML-DSA-65 (FIPS 204) signatures,
 HKDF-SHA256 watermark derivation, canonical fixed-width payloads, and a
-Shamir 2-of-3 escrow for authority-side ss_i custody (review BUG 1 fix).
+Shamir 2-of-3 escrow whose shares are sealed to three separate custodians.
 """
 import hashlib
 import hmac
@@ -147,211 +147,215 @@ def shamir_combine(share_pairs: list) -> bytes:
     return bytes(out)
 
 
-# ---------------------------------------------------------------- Authority
+# ---------------------------------------------------------------- Authority custody
+# Three escrow custodians, one per authority account. Each custodian holds an
+# ML-DSA-65 key (approvals) and an ML-KEM-768 key (share unwrapping); both
+# private keys exist on disk ONLY sealed under that custodian's own password
+# (scrypt + AES-256-GCM). Shamir share i of every escrowed secret is sealed to
+# custodian i's ML-KEM key. Releasing anything therefore needs two different
+# custodians to type their passwords: no single file, account or process
+# memory snapshot taken before approval yields a share.
+#
+# Bootstrap: on first boot the custodian keys are sealed under the development
+# passwords of the matching demo accounts (rbac: password = username + "_pass").
+# Each custodian replaces theirs with POST /api/account/password, which
+# re-seals the custodian key under the new password.
+CUSTODIANS = (("AUT1", "authority"), ("AUT2", "authority_head"), ("AUT3", "admin"))
+
+
+def dev_password(user: str) -> str:
+    """Bootstrap-only development password (matches rbac's demo accounts)."""
+    return f"{user}_pass"
+
+
+class CustodianLocked(PermissionError):
+    """Wrong custodian password, or no custodian key for that account."""
+
+
+def _pack_priv(sk: bytes, dk: bytes) -> bytes:
+    import base64
+    import json
+    # custodian (AUTn) key material only: officer keys never pass through here
+    return json.dumps({"sk": base64.b64encode(sk).decode(),
+                       "dk": base64.b64encode(dk).decode()}, sort_keys=True).encode()
+
+
+def _unpack_priv(blob: bytes):
+    import base64
+    import json
+    d = json.loads(blob)  # custodian (AUTn) key material only
+    return base64.b64decode(d["sk"]), base64.b64decode(d["dk"])
+
+
+class EscrowRelease:
+    """Secrets reconstructed from the shares of two DIFFERENT custodians.
+    Lives only in process memory; it is never written to disk."""
+
+    def __init__(self, secrets_map: dict, custodians: list, request_id: str = None,
+                 case_id: str = None):
+        self._s = secrets_map          # escrow key -> (ss, ss_extra | None)
+        self.custodians = sorted(custodians)
+        self.request_id = request_id
+        self.case_id = case_id
+        self.created = time.time()
+
+    def get(self, recipient_id: str, doc_id: str = None):
+        """(ss, ss_extra) for one escrow entry. KeyError if outside this release."""
+        k = Authority._escrow_key(recipient_id, doc_id)
+        if k in self._s:
+            return self._s[k]
+        if recipient_id in self._s:  # legacy bare-rid entry
+            return self._s[recipient_id]
+        raise KeyError(f"{k} is not covered by escrow release {self.request_id}")
+
+    def __len__(self):
+        return len(self._s)
+
+    def describe(self) -> str:
+        return f"2-of-3 custodians {'+'.join(self.custodians)} (request {self.request_id})"
+
+
 class Authority:
-    """Sender/authority: 3 ML-DSA-65 keypairs, per-recipient KEM encaps + escrow.
+    """Station authority: custodian public keys, the escrow (shares sealed per
+    custodian), the recipient registry, and the station vault key that seals
+    content DEKs at rest (an HSM in production).
 
     Escrow is keyed by "doc_id||rid" (per-document ss). Legacy installs keyed
-    escrow by bare rid — both are read for backward compatibility.
+    escrow by bare rid; both are read.
     """
 
-    def __init__(self):
-        self.keys = []  # [(id, pk, sk)]
-        for i in range(3):
+    def __init__(self, custodian_passwords: dict = None):
+        from .keys import seal_blob
+        self.custodians = {}
+        for aid, user in CUSTODIANS:
             pk, sk = ML_DSA_65.keygen()
-            self.keys.append((f"AUT{i+1}", pk, sk))
-        self.pks = {aid: pk for aid, pk, _ in self.keys}
-        # authority KEM keypair: seals every content DEK at rest (the .dek file
-        # is ciphertext; the unwrapping key lives here / on an HSM in production)
+            ek, dk = ML_KEM_768.keygen()
+            pw = (custodian_passwords or {}).get(user) or dev_password(user)
+            self.custodians[aid] = {"id": aid, "user": user, "pk": pk, "ek": ek,
+                                    "sealed": seal_blob(_pack_priv(sk, dk), pw)}
+        self._index()
+        # station vault key: seals every content DEK at rest (.dek files)
         self.ek, self.dk = ML_KEM_768.keygen()
-        self.escrow = {}          # "doc||rid" or legacy "rid" -> {"sealed":..., "policy":...}
-        self.registry = {}        # recipient_id -> {"pk":..., "ek":..., "status":...}
+        self.escrow = {}          # "doc||rid" or legacy "rid" -> {"sealed": json, "policy": ...}
+        self.registry = {}        # recipient_id -> {"pk", "ek", "status"}
 
-    # -- persistence -----------------------------------------------------
-    def to_dict(self) -> dict:
-        import base64
-        b64 = lambda b: base64.b64encode(b).decode()
-        return {
-            "keys": [{"id": aid, "pk": b64(pk), "sk": b64(sk)} for aid, pk, sk in self.keys],
-            "ek": b64(self.ek), "dk": b64(self.dk),
-            "escrow": self.escrow,
-            "registry": {rid: {"pk": b64(v["pk"]), "ek": b64(v["ek"]),
-                               "status": v.get("status", "ACTIVE")}
-                         for rid, v in self.registry.items()},
-        }
+    def _index(self):
+        self.pks = {aid: c["pk"] for aid, c in self.custodians.items()}
+        self.eks = {aid: c["ek"] for aid, c in self.custodians.items()}
 
-    @classmethod
-    def from_dict(cls, d: dict):
-        import base64
-        unb64 = lambda s: base64.b64decode(s)
-        obj = cls.__new__(cls)
-        obj.keys = [(k["id"], unb64(k["pk"]), unb64(k["sk"])) for k in d.get("keys", [])]
-        if not obj.keys:  # corrupt/empty -> regenerate
-            obj.__init__()
-            return obj
-        obj.pks = {aid: pk for aid, pk, _ in obj.keys}
-        if d.get("ek") and d.get("dk"):
-            obj.ek, obj.dk = unb64(d["ek"]), unb64(d["dk"])
-        else:
-            obj.ek, obj.dk = ML_KEM_768.keygen()
-        obj.escrow = d.get("escrow", {})
-        obj.registry = {rid: {"pk": unb64(v["pk"]), "ek": unb64(v["ek"]),
-                              "status": v.get("status", "ACTIVE")}
-                        for rid, v in d.get("registry", {}).items()}
-        return obj
+    # -- custodians ------------------------------------------------------
+    def custodian_for_user(self, user: str):
+        return next((aid for aid, c in self.custodians.items() if c["user"] == user), None)
 
-    # -- split-file persistence (§31): one key file per authority ---------
-    def save_split(self, auth_dir: str) -> None:
-        """Write AUT1.json/AUT2.json/AUT3.json (0600, key material only) plus
-        meta.json (escrow + registry, no private keys). Separate files so the
-        three authorities CAN live on separate hardware/HSMs; separate
-        permissions per file are set where practical."""
-        import base64
-        import json as _json
-        import os as _os
-        _os.makedirs(auth_dir, exist_ok=True)
-        b64 = lambda b: base64.b64encode(b).decode()
-        for aid, pk, sk in self.keys:
-            p = _os.path.join(auth_dir, f"{aid}.json")
-            tmp = p + ".tmp"
-            with open(tmp, "w") as f:
-                _json.dump({"id": aid, "pk": b64(pk), "sk": b64(sk),
-                            "ek": b64(self.ek), "dk": b64(self.dk)}, f)
-            _os.replace(tmp, p)
-            try:
-                _os.chmod(p, 0o600)
-            except Exception:
-                pass
-        mp = _os.path.join(auth_dir, "meta.json")
-        tmp = mp + ".tmp"
-        with open(tmp, "w") as f:
-            _json.dump({"escrow": self.escrow,
-                        "registry": {rid: {"pk": b64(v["pk"]), "ek": b64(v["ek"]),
-                                           "status": v.get("status", "ACTIVE")}
-                                     for rid, v in self.registry.items()}}, f)
-        _os.replace(tmp, mp)
-
-    @classmethod
-    def load_split(cls, auth_dir: str):
-        """Load from split files; returns None when absent/incomplete."""
-        import base64
-        import json as _json
-        import os as _os
-        unb64 = lambda s: base64.b64decode(s)
-        keys = []
-        ek = dk = None
-        for i in (1, 2, 3):
-            p = _os.path.join(auth_dir, f"AUT{i}.json")
-            if not _os.path.exists(p):
-                return None
-            try:
-                d = _json.load(open(p))
-                keys.append((d["id"], unb64(d["pk"]), unb64(d["sk"])))
-                ek, dk = unb64(d["ek"]), unb64(d["dk"])
-            except Exception:
-                return None
-        obj = cls.__new__(cls)
-        obj.keys = keys
-        obj.pks = {aid: pk for aid, pk, _ in keys}
-        obj.ek, obj.dk = ek, dk
-        mp = _os.path.join(auth_dir, "meta.json")
+    def unseal_custodian(self, aid: str, password: str):
+        """(sk, dk) of one custodian, for the duration of one operation."""
+        from .keys import open_blob
+        c = self.custodians.get(aid)
+        if not c:
+            raise CustodianLocked(f"no custodian {aid}")
         try:
-            m = _json.load(open(mp))
+            return _unpack_priv(open_blob(c["sealed"], password or ""))
         except Exception:
-            m = {}
-        obj.escrow = m.get("escrow", {})
-        obj.registry = {rid: {"pk": unb64(v["pk"]), "ek": unb64(v["ek"]),
-                              "status": v.get("status", "ACTIVE")}
-                        for rid, v in m.get("registry", {}).items()}
-        return obj
+            raise CustodianLocked(f"password does not unlock custodian key {aid}")
+
+    def reseal_custodian(self, aid: str, old_password: str, new_password: str) -> None:
+        from .keys import seal_blob
+        sk, dk = self.unseal_custodian(aid, old_password)
+        self.custodians[aid]["sealed"] = seal_blob(_pack_priv(sk, dk), new_password)
+
+    # -- escrow: shares sealed per custodian ------------------------------
+    def _seal_share(self, aid: str, aad: bytes, data: bytes) -> dict:
+        import base64
+        ss_k, ct_k = ML_KEM_768.encaps(self.eks[aid])
+        ct = aes_gcm_encrypt(hkdf(ss_k, b"escrow-share|" + aad, 32), data)
+        return {"custodian": aid, "kem_ct": base64.b64encode(ct_k).decode(),
+                "ct": base64.b64encode(ct).decode()}
 
     @staticmethod
-    def _escrow_key(recipient_id: str, doc_id: str = None) -> str:
-        return f"{doc_id}||{recipient_id}" if doc_id else recipient_id
-
-    # -- signatures ------------------------------------------------------
-    def sign_checkpoint(self, root_hash: bytes, up_to_seq: int) -> dict:
+    def _open_share(dk: bytes, aad: bytes, sealed: dict) -> bytes:
         import base64
-        binds = root_hash + struct.pack("<Q", up_to_seq)
-        sigs = []
-        for aid, _, sk in self.keys[:2]:  # 2-of-3: first two sign
-            sigs.append({"id": aid, "sig": base64.b64encode(ML_DSA_65.sign(sk, binds)).decode()})
-        return {"root": root_hash.hex(), "up_to_seq": up_to_seq, "sigs": sigs}
+        ss_k = ML_KEM_768.decaps(dk, base64.b64decode(sealed["kem_ct"]))
+        return aes_gcm_decrypt(hkdf(ss_k, b"escrow-share|" + aad, 32),
+                               base64.b64decode(sealed["ct"]))
 
-    def verify_checkpoint_with(self, cp: dict) -> int:
-        import base64
-        binds = bytes.fromhex(cp["root"]) + struct.pack("<Q", cp["up_to_seq"])
-        # count DISTINCT authorities: one stolen key submitted twice scores 1.
-        signers = set()
-        for s in cp["sigs"]:
-            sig = s["sig"]
-            if isinstance(sig, str):
-                try:
-                    sig = base64.b64decode(sig)
-                except Exception:
-                    continue
-            if s["id"] in signers or s["id"] not in self.pks:
-                continue
-            if ML_DSA_65.verify(self.pks[s["id"]], binds, sig):
-                signers.add(s["id"])
-        return len(signers)
-
-    def forge_checkpoint_single_key(self, root_hash: bytes, up_to_seq: int, stolen_idx: int = 0) -> dict:
-        """Attack sim: one stolen key + one rogue (unregistered) key."""
-        import base64
-        aid, _, sk = self.keys[stolen_idx]
-        binds = root_hash + struct.pack("<Q", up_to_seq)
-        return {"root": root_hash.hex(), "up_to_seq": up_to_seq,
-                "sigs": [{"id": aid, "sig": base64.b64encode(ML_DSA_65.sign(sk, binds)).decode()},
-                         {"id": "ROGUE", "sig": base64.b64encode(secrets.token_bytes(3309)).decode()}]}
-
-    # -- escrow (review BUG 1) -------------------------------------------
     def escrow_ss(self, recipient_id: str, ss: bytes, ek: bytes, pk: bytes = None,
                   doc_id: str = None, ss_extra: bytes = None):
-        """Seal `ss` (and optionally `ss_extra`, e.g. the DEK-seal secret for the
-        same doc) under Shamir 2-of-3. pk=None entries (DEK seals) do not touch
-        the recipient registry."""
-        shares = shamir_split(ss, 2, 3)
+        """Shamir-split `ss` (and optionally `ss_extra`, the DEK-seal secret for
+        the same doc) 2-of-3; share i is sealed to custodian i. pk=None entries
+        (DEK seals) do not touch the recipient registry."""
+        import json
+        key = self._escrow_key(recipient_id, doc_id)
+        order = [aid for aid, _ in CUSTODIANS]
+
+        def seal_all(secret: bytes, label: bytes) -> list:
+            out = []
+            for i, share in enumerate(shamir_split(secret, 2, 3)):
+                aad = key.encode() + b"|" + label + b"|" + bytes([i + 1])
+                out.append({"x": i + 1, **self._seal_share(order[i], aad, share)})
+            return out
+
         sealed = {
             "policy": "2-of-3",
-            "shares": [{"x": i + 1, "data": s.hex()} for i, s in enumerate(shares)],
+            "format": "custodian-sealed-v1",
+            "shares": seal_all(ss, b"ss"),
             "check": hkdf(ss, b"escrow-check", 16).hex(),
             "sealed_at": time.time(),
             "doc_id": doc_id,
             "rid": recipient_id,
         }
         if ss_extra is not None:
-            sealed["extra"] = [s.hex() for s in shamir_split(ss_extra, 2, 3)]
+            sealed["extra"] = seal_all(ss_extra, b"extra")
             sealed["extra_check"] = hkdf(ss_extra, b"escrow-check", 16).hex()
-        import json
-        key = self._escrow_key(recipient_id, doc_id)
         self.escrow[key] = {"sealed": json.dumps(sealed), "policy": "2-of-3"}
-        # keep legacy bare-rid pointer for single-doc installs
-        if doc_id:
+        if doc_id:  # legacy bare-rid pointer for single-doc installs
             self.escrow[recipient_id] = self.escrow[key]
         if pk is not None:
             self.registry[recipient_id] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
 
-    def escrow_release(self, recipient_id: str, authorized_by: str, case_id: str,
-                       doc_id: str = None) -> bytes:
-        """Reconstruct ss_i from any 2 of 3 shares (2-of-3 policy).
-        Also reconstructs the escrowed `extra` secret when present (the DEK-seal
-        secret rides in the same Shamir envelope — improvement #1b).
-        Caller MUST write an audit row — see service.trace_leak()."""
+    def open_shares(self, aid: str, dk: bytes, keys: list = None) -> dict:
+        """With ONE custodian's unsealed ML-KEM key, open that custodian's share
+        of every escrow entry in scope: {key: {"x", "share", "extra"}}. One
+        share alone reveals nothing (fresh Shamir polynomial per nibble)."""
         import json
-        key = self._escrow_key(recipient_id, doc_id)
-        rec = self.escrow.get(key) or self.escrow.get(recipient_id)
-        if rec is None:
-            raise KeyError(f"no escrow for {key}")
-        sealed = json.loads(rec["sealed"])
-        pairs = [(s["x"], bytes.fromhex(s["data"])) for s in sealed["shares"]]
-        ss = shamir_combine(pairs[:2])
-        assert hkdf(ss, b"escrow-check", 16).hex() == sealed["check"], "escrow corruption"
-        ss_extra = None
-        if sealed.get("extra"):
-            ex_pairs = [(i + 1, bytes.fromhex(h)) for i, h in enumerate(sealed["extra"])]
-            ss_extra = shamir_combine(ex_pairs[:2])
-        return ss, ss_extra
+        out = {}
+        for key, rec in self.escrow.items():
+            if keys is not None and key not in keys:
+                continue
+            sealed = json.loads(rec["sealed"])
+            if sealed.get("format") != "custodian-sealed-v1":
+                continue
+            mine = next((s for s in sealed["shares"] if s["custodian"] == aid), None)
+            if mine is None:
+                continue
+            # shares are bound to the record's canonical key; a legacy bare-rid
+            # pointer reuses the same record
+            canon = self._escrow_key(sealed["rid"], sealed.get("doc_id")).encode()
+            entry = {"x": mine["x"], "extra": None,
+                     "share": self._open_share(dk, canon + b"|ss|" + bytes([mine["x"]]), mine)}
+            ex = next((s for s in sealed.get("extra", []) if s["custodian"] == aid), None)
+            if ex is not None:
+                entry["extra"] = self._open_share(dk, canon + b"|extra|" + bytes([ex["x"]]), ex)
+            out[key] = entry
+        return out
+
+    def combine(self, deposits: dict, request_id: str = None, case_id: str = None) -> EscrowRelease:
+        """Reconstruct from the shares of two DIFFERENT custodians."""
+        import json
+        if len(deposits) < 2:
+            raise CustodianLocked("two different custodians must approve")
+        (a1, d1), (a2, d2) = list(deposits.items())[:2]
+        secrets_map = {}
+        for key in set(d1) & set(d2):
+            s1, s2 = d1[key], d2[key]
+            ss = shamir_combine([(s1["x"], s1["share"]), (s2["x"], s2["share"])])
+            sealed = json.loads(self.escrow[key]["sealed"])
+            if hkdf(ss, b"escrow-check", 16).hex() != sealed["check"]:
+                raise ValueError(f"escrow corruption at {key}")
+            extra = None
+            if s1["extra"] is not None and s2["extra"] is not None:
+                extra = shamir_combine([(s1["x"], s1["extra"]), (s2["x"], s2["extra"])])
+            secrets_map[key] = (ss, extra)
+        return EscrowRelease(secrets_map, [a1, a2], request_id, case_id)
 
     def escrow_extra_check(self, recipient_id: str, doc_id: str = None):
         """Stored escrow-check of the `extra` secret (DEK-seal), or None."""
@@ -364,10 +368,155 @@ class Authority:
         except Exception:
             return None
 
+    @staticmethod
+    def _escrow_key(recipient_id: str, doc_id: str = None) -> str:
+        return f"{doc_id}||{recipient_id}" if doc_id else recipient_id
+
     # -- KEM ---------------------------------------------------------------
     def encaps_for(self, recipient_id: str, doc_id: str = None):
-        """Authority-side encapsulation; ss is escrowed (2-of-3), ct goes to recipient."""
+        """Station-side encapsulation; ss is escrowed 2-of-3, ct goes to the recipient."""
         ek = self.registry[recipient_id]["ek"]
         ss, ct = ML_KEM_768.encaps(ek)  # kyber-py returns (shared_secret, ct)
         self.escrow_ss(recipient_id, ss, ek, self.registry[recipient_id]["pk"], doc_id)
         return ss, ct
+
+    # -- persistence: one file per custodian (sealed), vault, meta --------
+    def save_split(self, auth_dir: str) -> None:
+        """AUT1/2/3.json: public keys + the SEALED private keys of one custodian.
+        vault.json: the station vault key (sealed when TRACESEAL_VAULT_PASSPHRASE
+        is set). meta.json: escrow (custodian-sealed shares) + registry."""
+        import base64
+        import json as _json
+        import os as _os
+        from .keys import seal_blob
+        _os.makedirs(auth_dir, exist_ok=True)
+        b64 = lambda b: base64.b64encode(b).decode()
+
+        def write(name, obj):
+            p = _os.path.join(auth_dir, name)
+            with open(p + ".tmp", "w") as f:
+                _json.dump(obj, f)
+            _os.replace(p + ".tmp", p)
+            try:
+                _os.chmod(p, 0o600)
+            except Exception:
+                pass
+
+        for aid, c in self.custodians.items():
+            write(f"{aid}.json", {"id": aid, "user": c["user"], "pk": b64(c["pk"]),
+                                  "ek": b64(c["ek"]), "sealed": c["sealed"]})
+        phrase = _os.environ.get("TRACESEAL_VAULT_PASSPHRASE")
+        vault = {"ek": b64(self.ek)}
+        if phrase:
+            vault["sealed_dk"] = seal_blob(self.dk, phrase)
+        else:
+            vault["dk"] = b64(self.dk)
+        write("vault.json", vault)
+        write("meta.json", {"escrow": self.escrow,
+                            "registry": {rid: {"pk": b64(v["pk"]), "ek": b64(v["ek"]),
+                                               "status": v.get("status", "ACTIVE")}
+                                         for rid, v in self.registry.items()}})
+
+    @classmethod
+    def load_split(cls, auth_dir: str):
+        """Load the split layout; migrates the legacy layout (plaintext AUT
+        signing keys + plaintext shares) in place. None when absent."""
+        import base64
+        import json as _json
+        import os as _os
+        from .keys import open_blob, seal_blob
+        unb64 = lambda s: base64.b64decode(s)
+        files = [_os.path.join(auth_dir, f"AUT{i}.json") for i in (1, 2, 3)]
+        if not all(_os.path.exists(p) for p in files):
+            return None
+        obj = cls.__new__(cls)
+        obj.custodians = {}
+        legacy_vault = None
+        try:
+            for (aid, user), p in zip(CUSTODIANS, files):
+                d = _json.load(open(p))
+                if "sealed" in d:
+                    obj.custodians[aid] = {"id": aid, "user": d.get("user", user),
+                                           "pk": unb64(d["pk"]), "ek": unb64(d["ek"]),
+                                           "sealed": d["sealed"]}
+                else:  # legacy: plaintext signing key, shared vault key inside
+                    ek, dk = ML_KEM_768.keygen()
+                    obj.custodians[aid] = {
+                        "id": aid, "user": user, "pk": unb64(d["pk"]), "ek": ek,
+                        "sealed": seal_blob(_pack_priv(unb64(d["sk"]), dk), dev_password(user))}
+                    if d.get("ek") and d.get("dk"):
+                        legacy_vault = (unb64(d["ek"]), unb64(d["dk"]))
+        except Exception:
+            return None
+        obj._index()
+        vp = _os.path.join(auth_dir, "vault.json")
+        if _os.path.exists(vp):
+            v = _json.load(open(vp))
+            obj.ek = unb64(v["ek"])
+            if "sealed_dk" in v:
+                phrase = _os.environ.get("TRACESEAL_VAULT_PASSPHRASE")
+                if not phrase:
+                    raise RuntimeError("vault key is sealed: set TRACESEAL_VAULT_PASSPHRASE")
+                obj.dk = open_blob(v["sealed_dk"], phrase)
+            else:
+                obj.dk = unb64(v["dk"])
+        elif legacy_vault:
+            obj.ek, obj.dk = legacy_vault
+        else:
+            obj.ek, obj.dk = ML_KEM_768.keygen()
+        try:
+            m = _json.load(open(_os.path.join(auth_dir, "meta.json")))
+        except Exception:
+            m = {}
+        obj.escrow = m.get("escrow", {})
+        obj.registry = {rid: {"pk": unb64(v["pk"]), "ek": unb64(v["ek"]),
+                              "status": v.get("status", "ACTIVE")}
+                        for rid, v in m.get("registry", {}).items()}
+        obj._migrate_plain_escrow()
+        return obj
+
+    @classmethod
+    def from_legacy_dict(cls, d: dict):
+        """Legacy single authority.json → custodian layout (migration only)."""
+        import base64
+        unb64 = lambda s: base64.b64decode(s)
+        obj = cls()
+        if d.get("ek") and d.get("dk"):
+            obj.ek, obj.dk = unb64(d["ek"]), unb64(d["dk"])
+        obj.escrow = d.get("escrow", {})
+        obj.registry = {rid: {"pk": unb64(v["pk"]), "ek": unb64(v["ek"]),
+                              "status": v.get("status", "ACTIVE")}
+                        for rid, v in d.get("registry", {}).items()}
+        obj._migrate_plain_escrow()
+        return obj
+
+    def _migrate_plain_escrow(self) -> int:
+        """Legacy entries stored all three shares in plaintext side by side:
+        reconstruct once and re-seal per custodian. Returns entries migrated."""
+        import json
+        n = 0
+        for key, rec in list(self.escrow.items()):
+            try:
+                sealed = json.loads(rec["sealed"])
+            except Exception:
+                continue
+            if sealed.get("format") == "custodian-sealed-v1":
+                continue
+            shares = sealed.get("shares") or []
+            if len(shares) < 2 or "data" not in shares[0]:
+                continue
+            pairs = [(s["x"], bytes.fromhex(s["data"])) for s in shares]
+            ss = shamir_combine(pairs[:2])
+            extra = None
+            if sealed.get("extra"):
+                extra = shamir_combine([(i + 1, bytes.fromhex(h))
+                                        for i, h in enumerate(sealed["extra"])][:2])
+            rid, doc_id = sealed.get("rid") or key.split("||")[-1], sealed.get("doc_id")
+            saved_registry = self.registry.get(rid)
+            self.escrow_ss(rid, ss, None, None, doc_id, ss_extra=extra)
+            if doc_id is None and "||" not in key:
+                self.escrow[key] = self.escrow[self._escrow_key(rid, None)]
+            if saved_registry is not None:
+                self.registry[rid] = saved_registry
+            n += 1
+        return n

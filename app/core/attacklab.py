@@ -163,7 +163,7 @@ class AttackLab:
     def __init__(self, system):
         self.system = system
 
-    def matrix(self, marked_pdf_path: str, doc_id: str = None) -> list:
+    def matrix(self, marked_pdf_path: str, doc_id: str = None, release=None) -> list:
         with open(marked_pdf_path, "rb") as f:
             marked = f.read()
         src = fitz.open(stream=marked, filetype="pdf")
@@ -182,7 +182,7 @@ class AttackLab:
             with open(path, "wb") as f:
                 f.write(data)
             with open(path, "rb") as f:
-                t = self.system.trace_leak(f.read(), doc_id)
+                t = self.system.trace_leak(f.read(), doc_id, release=release)
             z = t["best"]["z"] if t.get("best") else None
             results.append({"attack": name, "verdict": t["verdict"], "z": z,
                             "recipient": (t.get("best") or {}).get("recipient"),
@@ -233,11 +233,11 @@ class AttackLab:
         return {"json": json_path, "csv": csv_path}
 
     # ------------------------------------------------------------------ batch trace (item 24)
-    def batch_trace(self, leak_paths: list, doc_id: str = None) -> dict:
+    def batch_trace(self, leak_paths: list, doc_id: str = None, release=None) -> dict:
         rows = []
         for p in leak_paths:
             with open(p, "rb") as f:
-                t = self.system.trace_leak(f.read(), doc_id)
+                t = self.system.trace_leak(f.read(), doc_id, release=release)
             rows.append({"file": os.path.basename(p),
                          "verdict": t["verdict"],
                          "recipient": (t.get("best") or {}).get("recipient"),

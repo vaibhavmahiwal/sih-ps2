@@ -1,6 +1,8 @@
 """test_replay.py + test_revocation.py + test_rbac.py — items 4/6/21/26."""
 import pytest
 
+from helpers import signed_in
+
 
 def test_replay_duplicate_rejected(core_tmp):
     first = core_tmp.check_replay("cGF5", "c2ln")
@@ -10,7 +12,7 @@ def test_replay_duplicate_rejected(core_tmp):
 
 
 def test_revoked_recipient_rejected(core_tmp, demo_pdf):
-    core_tmp.enroll("B")
+    signed_in(core_tmp, "B")
     doc = core_tmp.sys.upload_document("p.pdf", demo_pdf)["doc_id"]
     core_tmp.sys.distribute(doc, "B")
     core_tmp.set_policy(doc, {"classification": "SECRET",
@@ -24,7 +26,7 @@ def test_revoked_recipient_rejected(core_tmp, demo_pdf):
 
 
 def test_rotation_keeps_history(core_tmp):
-    core_tmp.enroll("B")
+    signed_in(core_tmp, "B")
     core_tmp.rotate_key("B", "scheduled")
     core_tmp.rotate_key("B", "scheduled")
     kinds = [k["status"] for k in core_tmp.keys_view()["B"]]
@@ -32,7 +34,7 @@ def test_rotation_keeps_history(core_tmp):
 
 
 def test_archive_requires_revoke_first(core_tmp):
-    core_tmp.enroll("B")
+    signed_in(core_tmp, "B")
     with pytest.raises(ValueError):
         core_tmp.keyreg.archive("B")
     core_tmp.revoke("B", "done")

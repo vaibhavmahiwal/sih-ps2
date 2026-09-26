@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import PIL.Image as PILImage
 
+from app.core.crypto import dev_password
 from app.core.service import TraceSealSystem
 
 PASS, FAIL = [], []
@@ -45,8 +46,9 @@ def main():
     for rid in ("A", "B", "C"):
         r = sys_root.distribute(doc_id, rid)
         step(f"distribute → {rid}", "wrapped" in r["dek"] or "wrapped" in str(r))
-    step("escrow sealed 2-of-3", all(
-        sys_root.authority.escrow[r]["policy"] == "2-of-3" for r in "ABC"))
+    step("escrow sealed 2-of-3, one share per custodian", all(
+        sys_root.authority.escrow[r]["policy"] == "2-of-3" and
+        '"data"' not in sys_root.authority.escrow[r]["sealed"] for r in "ABC"))
 
     print("\n== 3. B decrypts TWICE (render gate + per-session watermarks) ==")
     outs = []
@@ -64,10 +66,23 @@ def main():
     with open(leak_path, "rb") as f:
         marked_pdf = f.read()
 
+    print("\n== 4a. Escrow: two custodians approve with their own passwords ==")
+    try:
+        sys_root.trace_leak(marked_pdf, case_id="NO-RELEASE")
+        step("trace refused without a release", False)
+    except PermissionError:
+        step("trace refused without a release", True)
+    deposits = {}
+    for aid, user in (("AUT1", "authority"), ("AUT2", "authority_head")):
+        _, dk = sys_root.authority.unseal_custodian(aid, dev_password(user))
+        deposits[aid] = sys_root.authority.open_shares(aid, dk)
+    release = sys_root.authority.combine(deposits, "ESC-DEMO", "CASE-DEMO")
+    step("2-of-3 custodian release", len(release) > 0, release.describe())
+
     print("\n== 4. Leak B's copy (JPEG-30 attack) → trace ==")
     leak30 = sys_root.simulate_leak(leak_path, "jpeg30")
     with open(leak30, "rb") as f:
-        t = sys_root.trace_leak(f.read(), case_id="CASE-DEMO1")
+        t = sys_root.trace_leak(f.read(), case_id="CASE-DEMO1", release=release)
     print(f"  verdict={t['verdict']} best={t.get('best')} threshold={t['threshold']}")
     step("ATTRIBUTED to B", t["verdict"] == "ATTRIBUTED" and t["best"]["recipient"] == "B",
          f"z={t['best']['z'] if t.get('best') else '—'}σ vs T=6σ")
@@ -79,7 +94,7 @@ def main():
     print("\n== 5. Leak a screenshot proxy → UNATTRIBUTED (no false accusation) ==")
     leak_sc = sys_root.simulate_leak(leak_path, "screenshot")
     with open(leak_sc, "rb") as f:
-        t2 = sys_root.trace_leak(f.read(), case_id="CASE-DEMO2")
+        t2 = sys_root.trace_leak(f.read(), case_id="CASE-DEMO2", release=release)
     step("UNATTRIBUTED", t2["verdict"] == "UNATTRIBUTED",
          f"best z={t2['best']['z'] if t2.get('best') else '—'}σ < T=6σ")
 
@@ -87,7 +102,7 @@ def main():
     for c in ("crop30", "crop50"):
         leak_c = sys_root.simulate_leak(leak_path, c)
         with open(leak_c, "rb") as f:
-            tc = sys_root.trace_leak(f.read(), case_id=f"CASE-{c.upper()}")
+            tc = sys_root.trace_leak(f.read(), case_id=f"CASE-{c.upper()}", release=release)
         step(f"{c} → ATTRIBUTED (crop recovery)",
              tc["verdict"] == "ATTRIBUTED" and tc["best"]["recipient"] == "B",
              f"z={tc['best']['z'] if tc.get('best') else '—'}σ")
@@ -109,7 +124,7 @@ def main():
     step("forged checkpoint (1 stolen key) → REJECTED", r["ok"], r["why"])
 
     cp = net.checkpoint()
-    ok = net.authority.verify_checkpoint_with(cp)
+    ok = net.verify_checkpoint(cp)
     step("2-of-3 checkpoint verifies", ok >= 2, f"{ok} of 2 sigs valid")
 
     print("\n== 7. Final ledger status ==")

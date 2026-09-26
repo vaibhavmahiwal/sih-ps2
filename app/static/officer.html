@@ -217,7 +217,11 @@
     show(null);
     TS.get("/api/officer/directory", { token: tok }).then((d) => (S.dir = d.officers || [])).catch(() => (S.dir = []));
   }
-  $("#signOut").addEventListener("click", () => { store(""); location.reload(); });
+  $("#signOut").addEventListener("click", async () => {
+    // locks the keystore on the station: the keys leave memory
+    try { await TS.post("/api/officer/logout", { token: S.tok }); } catch (_) {}
+    store(""); location.reload();
+  });
 
   function titleblock() {
     const m = S.me;
@@ -230,7 +234,23 @@
       "<dt>Status</dt><dd><span class='pill " + (st === "ACTIVE" ? "ok" : "bad") + "'>" + esc(st) + "</span></dd>" +
       "<dt>Valid until</dt><dd>" + esc(m.expires_human) + "</dd>" +
       "<dt>Signing key</dt><dd class='data' title='Public key fingerprint'>" + esc(m.ml_dsa_pk_fp || "—") + "</dd></dl>" +
-      '<div class="validity" title="' + Math.round(left) + ' days left"><i style="width:' + Math.min(100, (left / 365) * 100).toFixed(1) + '%"></i></div>';
+      '<div class="validity" title="' + Math.round(left) + ' days left"><i style="width:' + Math.min(100, (left / 365) * 100).toFixed(1) + '%"></i></div>' +
+      '<button class="btn ghost sm" id="pwToggle" style="margin-top:10px;position:relative;z-index:1">' + icon("key") + "Change password</button>" +
+      '<form id="pwForm" hidden style="display:grid;gap:8px;margin-top:8px;position:relative;z-index:1" novalidate>' +
+      '<input class="input" id="pwOld" type="password" placeholder="Current password" autocomplete="current-password"/>' +
+      '<input class="input" id="pwNew" type="password" placeholder="New password (10+)" autocomplete="new-password"/>' +
+      '<button class="btn sm primary" id="pwBtn" type="submit">Re-seal my keys</button></form>';
+    $("#pwToggle").addEventListener("click", () => { $("#pwForm").hidden = !$("#pwForm").hidden; });
+    $("#pwForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await TS.busy($("#pwBtn"), async () => {
+        try {
+          await TS.post("/api/account/password", { token: S.tok, old_password: $("#pwOld").value, new_password: $("#pwNew").value });
+          $("#pwForm").reset(); $("#pwForm").hidden = true;
+          TS.toast("Password changed: your keystore is sealed under the new one", "ok");
+        } catch (err) { TS.toast(err.message, "bad"); }
+      });
+    });
   }
 
   // ---------------------------------------------------------------- catalogue
@@ -372,6 +392,7 @@
   }
   function friendlyOpen(err) {
     const m = err.message || "";
+    if (err.status === 423 || /keystore is locked/i.test(m)) return { leg: 0, short: "keys locked", long: "Your keys are locked on this station (your session expired or the station restarted). Sign out and sign in again." };
     if (/RENDER REFUSED|did not ACK/i.test(m)) return { leg: 3, short: "not recorded", long: "Fewer than two ledger nodes answered, so this opening could not be recorded. Nothing was released. Try again when the ledger is back." };
     if (/REVOKED/.test(m)) return { leg: 0, short: "key revoked", long: "Your key has been revoked, so this document cannot be opened. Contact the Forensic Authority." };
     if (/EXPIRED/.test(m)) return { leg: 0, short: "expired", long: /document/i.test(m) ? "This document's validity window has closed." : "Your account has expired. Ask the Forensic Authority to renew it." };

@@ -8,6 +8,8 @@ import os
 
 import pytest
 
+from helpers import dev_release
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -47,8 +49,12 @@ def test_acceptance_officer_story(world):
     # 17-22. leak B's copy, authority traces, B identified, proofs valid
     leak = c.sys.simulate_leak(
         os.path.join(c.sys.users_dir, dB["saved_as"]), "jpeg30")
+    # the tracer runs only under a two-custodian escrow release
+    with pytest.raises(PermissionError):
+        c.sys.trace_leak(open(leak, "rb").read(), case_id="NO-RELEASE")
+    rel = dev_release(c.sys)
     with open(leak, "rb") as f:
-        t = c.sys.trace_leak(f.read(), case_id="ACCEPT")
+        t = c.sys.trace_leak(f.read(), case_id="ACCEPT", release=rel)
     assert t["verdict"] == "ATTRIBUTED" and t["best"]["recipient"] == "B"
     assert t["proof_chain"]["attestation_signature"] == "VALID"
     assert "OK" in t["proof_chain"]["chain"]
@@ -56,7 +62,7 @@ def test_acceptance_officer_story(world):
     sc = c.sys.simulate_leak(
         os.path.join(c.sys.users_dir, dB["saved_as"]), "screenshot")
     with open(sc, "rb") as f:
-        t2 = c.sys.trace_leak(f.read(), case_id="ACCEPT2")
+        t2 = c.sys.trace_leak(f.read(), case_id="ACCEPT2", release=rel)
     assert t2["verdict"] == "UNATTRIBUTED"
     # 25-28. compromise node A, B/C detect, forged checkpoint rejected.
     # edit → node0's own chain invalid (payload hash); delete/reorder change
@@ -75,7 +81,7 @@ def test_acceptance_officer_story(world):
     c.officers._save()
     assert c.decrypt(doc, "B")["code"] == "EXPIRED"
     with open(leak, "rb") as f:
-        t3 = c.sys.trace_leak(f.read(), case_id="ACCEPT3")
+        t3 = c.sys.trace_leak(f.read(), case_id="ACCEPT3", release=rel)
     assert t3["verdict"] == "ATTRIBUTED" and t3["best"]["recipient"] == "B"
     # 31-32. revoke C → history remains, future blocked
     c.revoke_officer("C", "AUTH", "acceptance")

@@ -88,45 +88,65 @@ tested.
 
 ## 10. Recipient key ownership
 
-Officer ML-DSA/ML-KEM private keys live ONLY in officer-owned
-storage/clients/<ID>/ (0600) + password-sealed keystore. All decapsulation
-and signing executes inside app/core/client.py (OfficerClient); authority
-code verifies against registered PUBLIC keys (including a pre-append
-signature check so malformed client packages cannot pollute the ledger).
-tests/test_ownership.py enforces the boundary statically (grep) and
-behaviorally (decrypt works with zero server-side private copies; legacy
-files migrate on boot). Demo honesty: one Mac = logical separation only;
-production moves OfficerClient onto the officer device/TPM with no protocol
-change.
+Officer ML-DSA/ML-KEM private keys exist on disk ONLY in
+storage/clients/<ID>/keystore.json, sealed under the officer's password
+(scrypt + AES-256-GCM); no plaintext key file is ever written. The officer's
+sign-in unlocks them into process memory (KeyVault, token lifetime); sign-out,
+expiry, rotation or re-issue locks them. Without that (or the password for a
+single operation) decryption is refused with HTTP 423, for every role including
+ADMIN. All decapsulation and signing runs inside app/core/client.py
+(OfficerClient); station code verifies against registered PUBLIC keys. Older
+plaintext key files are migrated into the sealed keystore where a sealed copy
+exists and are never read otherwise. Demo honesty: one machine = the officer
+client shares the station process, so the password reaches that process at
+sign-in (never stored); production moves OfficerClient onto the officer
+device/TPM with no protocol change.
 
 ## 11. DLT topology
 
 Three node_server.py OS processes (default 127.0.0.1:8031-8033; override
-via TRACESEAL_PORTS), each with ledger/node-a|b|c/ (own node.json +
-identity.json with an independent ML-DSA node key). Same binaries run on
-three offline machines later (only --dir/--port change). Embedded
-in-process mode remains for tests/demos.
+via TRACESEAL_PORTS), each with ledger/node-a|b|c/ (own chain + identity.json
+holding an independent ML-DSA-65 node key). Node public keys are pinned in
+ledger/node_roster.json at first boot; a changed key raises a roster alert and
+its signatures stop counting. Node RPC is authenticated: HMAC-SHA256 over each
+request with a per-cluster secret, single-use nonce and 30 s window; responses
+are signed too. Embedded in-process mode (same node dirs) remains for tests.
 
 ## 12. Quorum
 
-2-of-3 acknowledges per append; decrypted pixels release only after ACK
-(render gate). One dead process → appends continue; two dead → honest
-WRITE BLOCKED. Node liveness is reachability + flag, never assumed.
+2-of-3 acknowledges per append, built on the MAJORITY-agreed chain head, so a
+single rogue or diverged node cannot block writes; it is reported DIVERGED and
+healed. Heal rebuilds a node only from a chain that at least two nodes hold
+identically, re-verified by the ledger, with checkpoints carrying two valid node
+signatures; with no majority it refuses. Checkpoints are signed by the nodes'
+own keys, each after recomputing the Merkle root over its own rows; station
+receipts are co-signed by the nodes that hold the attested row. Decrypted pixels
+release only after ACK (render gate). One dead process → appends continue; two
+dead → honest WRITE BLOCKED.
 
 ## 13. Escrow
 
-Shamir 2-of-3 over GF(251) for ss_i (+DEK-seal recovery shares in the same
-envelope). Release requires an EscrowBoard request + 2 distinct authority
-ML-DSA approvals (deterministic slot assignment); every request/approval/
-release lands on the forensic ledger AND the security audit log. No single
-authority reconstructs anything; tracer-side release is audited per case.
+Shamir 2-of-3 over GF(251), a fresh random polynomial per nibble, for ss_i
+(+ the DEK-seal recovery secret). Share i of every entry is sealed to custodian
+i's ML-KEM-768 key (custodians AUT1-3 = accounts authority, authority_head,
+admin); each custodian's ML-DSA + ML-KEM private keys are sealed under that
+person's password. An approval = one custodian typing their password: it signs
+the request (ML-DSA) and opens only their shares. Two different custodians →
+secrets reconstructed in memory only (8 h TTL, dropped at case close, lost on
+restart); nothing released is written to disk. Every request/approval/use lands
+on the ledger and the audit log. Changing an account password re-seals the
+custodian key. The station vault key that seals DEKs at rest lives in its own
+file, sealed with TRACESEAL_VAULT_PASSPHRASE when set.
 
 ## 14. Forensic tracing
 
-Unchanged engine (v3.1): fair ±2px/25-shift re-sync for EVERY candidate,
-null-calibrated z, T = 6σ + 2σ margin, crop recovery (NCC relocate),
-screenshot/heavy-shift honest UNATTRIBUTED. Gating is new: case →
-evidence → escrow approval → trace; repeats re-verify signatures. Trace
+Watermark engine TS-WM2: SHAKE-256-expanded non-repeating pattern, secret
+coefficient-pair selection per block, additive and capped embedding on glyph
+edges only (plain background bit-identical). Tracer: leak aligned once per page
+(±2 px) before any candidate is scored, exact null model, T = 6σ + 2σ margin,
+crop recovery (NCC relocate), screenshot/heavy-shift honest UNATTRIBUTED.
+Gating: case → evidence → two-custodian release → trace; every trace path
+refuses without a live release. Trace
 STARTED/COMPLETED rows bracket every run.
 
 ## 15. Proof report

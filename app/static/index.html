@@ -155,7 +155,9 @@
           <dt>Signatures</dt><dd>ML-DSA-65 (FIPS 204): attestations, checkpoints</dd>
           <dt>Content</dt><dd>AES-256-GCM, one ciphertext for all recipients</dd>
           <dt>Watermark</dt><dd>DCT coefficient pairs, per officer and per session</dd>
-          <dt>Ledger</dt><dd>Three node processes, 2-of-3 acknowledgement, Merkle checkpoints</dd>
+          <dt>Ledger</dt><dd>Three node processes, majority-agreed appends, checkpoints signed by 2 of 3 node keys</dd>
+          <dt>Escrow</dt><dd>Shamir 2-of-3; each share sealed to a different custodian's key and password</dd>
+          <dt>Officer keys</dt><dd>Stored only sealed under the officer's password; unlocked by their sign-in</dd>
           <dt>Decision rule</dt><dd>Attribute only above 6σ with a 2σ margin over the runner-up</dd>
           <dt>Network</dt><dd>None. Loopback only; no cloud, no CDN, no telemetry</dd>
         </dl>

@@ -144,7 +144,7 @@ class TraceSealSystem:
             if os.path.exists(ap):
                 try:
                     with open(ap) as f:
-                        self.authority = Authority.from_dict(json.load(f))
+                        self.authority = Authority.from_legacy_dict(json.load(f))
                 except Exception:
                     pass  # corrupt -> keep fresh authority, docs still load
         idx = os.path.join(self.docs_dir, "index.json")
@@ -167,22 +167,14 @@ class TraceSealSystem:
             pass
 
     def _migrate_user_files(self):
-        """One-way migration to key ownership (§9): legacy users/<RID>.json
-        files holding PRIVATE keys move sk/dk into the officer-owned
-        clients/<RID>/ directory and are rewritten public-only. The move
-        itself runs inside client.py — this method never sees key material.
-        Runs on every boot; already-migrated files are untouched."""
+        """Older builds left officer private keys in plaintext files. The move
+        to password-sealed keystores runs inside client.py (this method never
+        sees key material); plaintext without a sealed copy is never read."""
         from . import client as client_mod
-        if not os.path.isdir(self.users_dir):
-            return
-        for fn in os.listdir(self.users_dir):
-            if not fn.endswith(".json"):
-                continue
-            rid = fn[:-5]
-            if len(rid) != len(rid.strip()) or "/" in rid:
-                continue
-            client_mod.migrate_legacy_user_file(
-                os.path.join(self.users_dir, fn), rid, self.root)
+        try:
+            self.key_migration = client_mod.migrate_plaintext_keys(self.root)
+        except Exception as e:
+            self.key_migration = {"error": repr(e)[:120]}
 
     def _save_state(self):
         _atomic_json(os.path.join(self.docs_dir, "index.json"), self.documents)
@@ -197,32 +189,33 @@ class TraceSealSystem:
                 os.remove(legacy)  # migrated: single file no longer source
         except Exception:
             pass
-        # keep ledger seq in sync with the max committed row (not a counter that
-        # resets on reboot and reuses seq numbers).
-        try:
-            mx = 0
-            for n in self.ledger.nodes:
-                for r in n.rows:
-                    if r.get("seq", 0) > mx:
-                        mx = r["seq"]
-            if mx > self.ledger.seq:
-                self.ledger.seq = mx
-        except Exception:
-            pass
+        # ledger seq is kept by the ledger itself, from the MAJORITY chain only
+        # (a rogue node's inflated seq must never leak in here)
 
     # ------------------------------------------------------------ R3: enrollment
-    def enroll(self, rid: str) -> dict:
-        """Generate the officer's keypairs. KEY OWNERSHIP (§9): private keys go
-        ONLY to storage/clients/<RID>/ (officer-owned, 0600); the server-side
-        users/<RID>.json keeps PUBLIC keys alone. The authority never holds a
-        copy of an officer's ML-DSA private key."""
+    def enroll(self, rid: str, password: str = None, keep_unlocked: bool = None) -> dict:
+        """Generate the officer's keypairs. KEY OWNERSHIP (§9): private keys
+        exist on disk ONLY sealed under the officer's password in
+        storage/clients/<RID>/keystore.json; users/<RID>.json keeps PUBLIC
+        keys. No password → a one-time password is generated and returned
+        once. keep_unlocked (default: only when no password was given, i.e.
+        library/demo use where this process acts as the officer's device)
+        leaves the keys unlocked in memory; the HTTP API never does."""
         from . import client as client_mod
+        one_time = None
+        if not password:
+            password = one_time = secrets.token_urlsafe(16)
+        if keep_unlocked is None:
+            keep_unlocked = one_time is not None
         pk, sk = ML_DSA_65.keygen()
         ek, dk = ML_KEM_768.keygen()
         self.authority.registry[rid] = {"pk": pk, "ek": ek, "status": "ACTIVE"}
         with open(os.path.join(self.users_dir, f"{rid}.json"), "w") as f:
             json.dump({"pk": b64(pk), "ek": b64(ek)}, f)
-        client_mod.store_client_keys(rid, sk, dk, pk, ek, self.root)
+        client_mod.provision_sealed_keys(rid, sk, dk, pk, ek, password, self.root)
+        del sk, dk
+        if keep_unlocked:
+            client_mod.VAULT.unlock(rid, password, self.root)
         # Rotating keys invalidates this recipient's existing wraps: every
         # prior distribute used the OLD ek, so decaps with the new dk would
         # unwrap garbage and die in AES-GCM (500 MAC error). Drop the stale
@@ -239,7 +232,11 @@ class TraceSealSystem:
         self._save_state()
         note = (f" (re-keyed: {dropped} stale wrap(s) dropped — redistribute to {rid})"
                 if dropped else "")
-        return {"rid": rid, "status": f"enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated){note}"}
+        out = {"rid": rid, "status": f"enrolled (ML-DSA-65 + ML-KEM-768 keypairs generated){note}",
+               "keystore": "private keys sealed under the officer's password (scrypt + AES-256-GCM)"}
+        if one_time:
+            out["one_time_password"] = one_time
+        return out
 
     # ------------------------------------------------------------ R4/R7: publish + distribute
     def upload_document(self, name: str, pdf_bytes: bytes,
@@ -413,7 +410,8 @@ class TraceSealSystem:
 
     # ------------------------------------------------------------ R1/R2/R3: ACK-gated decrypt
     def decrypt_and_mark(self, doc_id: str, rid: str, dpi: int = 150,
-                         alpha: float = None, mode: str = None) -> dict:
+                         alpha: float = None, mode: str = None,
+                         password: str = None) -> dict:
         """R1+R2+R3 in one atomic flow. THE RENDER GATE (BUG 5): the watermarked
         PDF is produced in-memory, but only released AFTER the ledger ACKs the
         signed attestation. No ACK → no leakable pixels. All pages are marked;
@@ -439,7 +437,9 @@ class TraceSealSystem:
             ct_blob = f.read()
 
         # --- officer side (private keys never leave OfficerClient) ---
-        pkg = client_mod.OfficerClient(rid, self.root).decrypt_and_attest(
+        # raises KeystoreLocked unless the officer signed in (or gave the password)
+        officer = client_mod.OfficerClient(rid, self.root, password)
+        pkg = officer.decrypt_and_attest(
             ct_blob, wrapped, doc_hash, self.ledger.salt, dpi, alpha, mode)
         session_id = bytes.fromhex(pkg["session_id"])
         commit = bytes.fromhex(pkg["pn_commit"])
@@ -465,9 +465,9 @@ class TraceSealSystem:
         # payload v2: station co-signature over the TRUSTED time (review 2.2 fix)
         binds = pack_station_binds(doc_hash, session_id, commit,
                                    int(res["row"]["ts"] * 1000), res["seq"])
-        receipt_sigs = []
-        for aid, _, sk in self.authority.keys[:2]:
-            receipt_sigs.append({"id": aid, "sig": b64(ML_DSA_65.sign(sk, binds))})
+        # co-signed by the ledger nodes that hold the attestation row (each node
+        # signs with its own identity key after finding the row in its chain)
+        receipt_sigs = self.ledger.station_receipt(binds, res["seq"])
         self.ledger.append("station_receipt", {"doc_id": doc_id, "rid": rid,
                                                "session_id": session_id.hex(),
                                                "appended_at_ref": res["row"]["ts"],
@@ -506,7 +506,8 @@ class TraceSealSystem:
         }
 
     # ------------------------------------------------------------ R6/R8: tracer
-    def trace_leak(self, pdf_bytes: bytes, doc_id: str = None, case_id: str = None) -> dict:
+    def trace_leak(self, pdf_bytes: bytes, doc_id: str = None, case_id: str = None,
+                   release=None) -> dict:
         """Leak → render → fair re-sync → z vs candidates re-derived from
         ledger + 2-of-3 escrow → T=6σ verdict → full proof chain.
 
@@ -519,6 +520,9 @@ class TraceSealSystem:
         the sealed .dek is then opened by recovery path only for escrow-verified
         candidates, and that access is audited on the ledger like every other.
         """
+        if release is None:
+            raise PermissionError("no escrow release: two different custodians must "
+                                  "approve before any recipient secret can be used")
         case_id = case_id or "CASE-" + secrets.token_hex(3).upper()
         doc_ids = [doc_id] if doc_id else list(self.documents)
         self.ledger.append("TRACE_STARTED", {"case": case_id,
@@ -537,20 +541,17 @@ class TraceSealSystem:
                 if d != did:
                     continue
                 try:
-                    ss, ss_extra = self.authority.escrow_release(rid, "tracer", case_id, did)
-                except (KeyError, AssertionError):
-                    try:
-                        ss, ss_extra = self.authority.escrow_release(rid, "tracer", case_id)
-                    except (KeyError, AssertionError):
-                        skipped_docs.append(f"{did}/{rid}:no-escrow")
-                        continue
+                    ss, ss_extra = release.get(rid, did)
+                except KeyError:
+                    skipped_docs.append(f"{did}/{rid}:outside-release")
+                    continue
                 if ss_extra is not None:
                     recovery_ready.add(rid)
                 self.ledger.append("escrow_audit", {"case": case_id, "rid": rid,
                                                     "recipient_scope": rid,
                                                     "released_by": "tracer",
                                                     "policy": "2-of-3",
-                                                    "authorization": "tracer-escrow",
+                                                    "authorization": release.describe(),
                                                     "doc_id": did})
                 pns = []
                 for s in sess:
@@ -628,8 +629,8 @@ class TraceSealSystem:
                 stored = self.authority.escrow_extra_check(rid, best["doc_id"])
                 ss_extra = None
                 try:
-                    _, ss_extra = self.authority.escrow_release(rid, "tracer", case_id, best["doc_id"])
-                except (KeyError, AssertionError):
+                    _, ss_extra = release.get(rid, best["doc_id"])
+                except KeyError:
                     ss_extra = None
                 if stored and ss_extra is not None and hkdf(ss_extra, b"escrow-check", 16).hex() == stored:
                     dek = open_dek(self.authority.dk, ct_a, wrap_a)
@@ -655,15 +656,9 @@ class TraceSealSystem:
                             doc_h, bytes.fromhex(sid["session_id"]),
                             bytes.fromhex(sid["pn_commit"]),
                             int(rr["appended_at_ref"] * 1000), rr["seq"])
-                        signers = set()
-                        for s in rr.get("sigs", []):
-                            pk_a = self.authority.pks.get(s["id"])
-                            if s["id"] not in signers and pk_a is not None and \
-                                    ML_DSA_65.verify(pk_a, binds, unb64(s["sig"])):
-                                signers.add(s["id"])
-                        ok = len(signers)
+                        ok = self.ledger.verify_receipt(binds, rr.get("sigs", []))
                         receipt_ok = ok >= 2
-                        receipt_why = f"{ok}/2 station sigs valid"
+                        receipt_why = f"{ok}/2 node sigs valid"
                     except Exception as e:
                         receipt_why = f"receipt verify error: {e!r}"[:120]
             # checkpoint + merkle coverage for the attestation seq
@@ -684,7 +679,7 @@ class TraceSealSystem:
                      "chain": chain["why"],
                      "station_receipt": f"{'VALID' if receipt_ok else 'MISSING/INVALID'} — {receipt_why}",
                      "checkpoint": cp_why,
-                     "escrow_releases": f"2-of-3, audited on ledger (case {case_id})",
+                     "escrow_releases": f"{release.describe()}, audited on ledger (case {case_id})",
                      "dek_recovery": dek_recovery,
                      "checkpoint_note": checkpoint_note or "coverage pre-existed",
                      "margin": f"top z={best['best']['z']} runner-up={best.get('runner_up_z')} "

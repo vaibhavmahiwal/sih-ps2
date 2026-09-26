@@ -35,9 +35,9 @@ ROLES = ("OFFICER", "FORENSIC_AUTHORITY", "ADMIN",
 # role → set of permissions (endpoint-level)
 PERMISSIONS = {
     "ADMIN":        {"*"},  # system owner: all permissions (documented)
-    "OFFICER":      {"mine", "decrypt", "send", "receive", "distribute_view",
+    "OFFICER":      {"account", "mine", "decrypt", "send", "receive", "distribute_view",
                       "policy_view", "status"},
-    "FORENSIC_AUTHORITY": {"enroll", "publish", "distribute", "policy",
+    "FORENSIC_AUTHORITY": {"account", "enroll", "publish", "distribute", "policy",
                            "keys", "revoke", "copies", "status", "rows", "nodes",
                            "perf", "users", "officers", "case_create",
                            "case_list", "case_get", "evidence_upload",
@@ -45,12 +45,12 @@ PERMISSIONS = {
                            "escrow_approve", "escrow_list", "checkpoint",
                            "heal", "node_state", "mine", "decrypt"},
     # legacy aliases → subsets of the primaries (backward compatible)
-    "RECIPIENT":    {"mine", "decrypt", "send", "receive"},
-    "INVESTIGATOR": {"case_create", "case_list", "case_get", "evidence_upload",
+    "RECIPIENT":    {"account", "mine", "decrypt", "send", "receive"},
+    "INVESTIGATOR": {"account", "case_create", "case_list", "case_get", "evidence_upload",
                      "trace", "report", "batch_trace", "verify"},
-    "AUTHORITY":    {"escrow_approve", "escrow_list", "checkpoint", "heal",
+    "AUTHORITY":    {"account", "escrow_approve", "escrow_list", "checkpoint", "heal",
                      "node_state", "status", "rows", "verify"},
-    "AUDITOR":      {"status", "rows", "verify", "reports_list", "perf"},
+    "AUDITOR":      {"account", "status", "rows", "verify", "reports_list", "perf"},
 }
 ROLE_TOKEN_TTL = 8 * 3600  # 8h sessions
 
@@ -130,6 +130,26 @@ def login(username: str, password: str) -> dict:
         raise PermissionError("invalid credentials")
     audit.record("LOGIN_SUCCESS", username, role=u["role"])
     return mint(username, u["role"])
+
+
+def change_password(username: str, old: str, new: str) -> None:
+    """Replace a console account's password (the bootstrap development
+    passwords are meant to be changed this way). Raises PermissionError."""
+    ensure_default_users()
+    with open(USER_FILE) as f:
+        users = json.load(f)
+    u = users.get(username)
+    if not u or not hmac.compare_digest(
+            _hash_password(old, bytes.fromhex(u["salt"])), bytes.fromhex(u["pw"])):
+        audit.record("PASSWORD_CHANGE_DENIED", username)
+        raise PermissionError("current password is wrong")
+    salt = secrets.token_bytes(16)
+    u["salt"], u["pw"] = salt.hex(), _hash_password(new, salt).hex()
+    u["changed"] = time.time()
+    tmp = USER_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(users, f)
+    os.replace(tmp, USER_FILE)
 
 
 def mint(username: str, role: str, ttl: int = None) -> dict:

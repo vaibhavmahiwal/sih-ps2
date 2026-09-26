@@ -90,6 +90,7 @@ class DecryptReq(BaseModel):
     doc_id: str
     rid: str
     token: str
+    password: Optional[str] = None  # the officer's keystore password (one operation)
 
 
 class LeakReq(BaseModel):
@@ -160,7 +161,8 @@ class EscrowReqReq(BaseModel):
 class EscrowApproveReq(BaseModel):
     token: str
     request_id: str
-    authority_user: str = ""  # ignored: the token names the approver
+    password: str                 # the approver's own password: unseals their custodian key
+    authority_user: str = ""      # ignored: the token names the approver
 
 
 class CloseReq(BaseModel):
@@ -174,6 +176,13 @@ class RotateReq(BaseModel):
     token: str
     rid: str
     reason: str = "scheduled rotation"
+    password: Optional[str] = None  # seals the new keys; omitted → one-time password returned
+
+
+class PasswordReq(BaseModel):
+    token: str
+    old_password: str
+    new_password: str
 
 
 class OfficerCreateReq(BaseModel):
@@ -318,11 +327,18 @@ def api_distribute(req: DistReq):
 def api_decrypt(req: DecryptReq):
     ident = guard(req.token, "decrypt")
     rid = acting_as(ident, req.rid, "decrypt")
+    if rid != ident["user"].upper() and not req.password:
+        # acting for another officer (the Lab's ADMIN) never borrows their
+        # signed-in session: only that officer's own password opens the keys
+        raise HTTPException(423, f"{rid}'s keystore password is required to decrypt as them")
     try:
-        d = CORE.decrypt(req.doc_id, rid)
+        d = CORE.decrypt(req.doc_id, rid, password=req.password)
         if d.get("denied"):
             raise HTTPException(403, f"{d['code']}: {d['why']}")
         return d
+    except PermissionError as e:
+        # keystore sealed: only the officer's password (or sign-in) opens it
+        raise HTTPException(423, str(e))
     except KeyError as e:
         raise HTTPException(404, f"not distributed / unknown: {e}")
     except RuntimeError as e:
@@ -378,9 +394,13 @@ def api_trace(req: TraceReq):
     path = os.path.join(LEAKS_DIR, os.path.basename(req.leak_name))
     if not os.path.exists(path):
         raise HTTPException(404, "no such leak artifact")
+    try:
+        release = CORE.lab_release()
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
     with open(path, "rb") as f:
         try:
-            return SYSTEM.trace_leak(f.read(), req.doc_id)
+            return SYSTEM.trace_leak(f.read(), req.doc_id, release=release)
         except Exception as e:
             return JSONResponse(status_code=500, content={"error": repr(e)})
 
@@ -494,7 +514,9 @@ def api_escrow_approve(req: EscrowApproveReq):
     # "2-of-3" alone. A second approval now needs a second sign-in.
     ident = guard(req.token, "escrow_approve")
     try:
-        return CORE.escrow_board.approve(req.request_id, ident["user"])
+        return CORE.escrow_board.approve(req.request_id, ident["user"], req.password)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
     except (KeyError, ValueError) as e:
         raise HTTPException(400, str(e))
 
@@ -553,12 +575,34 @@ def api_officer_decrypt(req: dict):
         if d.get("denied"):
             raise HTTPException(403, f"{d['code']}: {d['why']}")
         return d
+    except PermissionError as e:
+        raise HTTPException(423, f"{e}. Sign in again to unlock your keys.")
     except KeyError as e:
         raise HTTPException(404, f"not distributed / unknown: {e}")
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(409, f"decrypt failed ({e})")
+
+
+@app.post("/api/officer/logout")
+def api_officer_logout(req: dict):
+    ident = guard(req.get("token", ""), "mine")
+    return CORE.officer_logout(ident["user"])
+
+
+@app.post("/api/account/password")
+def api_account_password(req: PasswordReq):
+    """Change the signed-in account's password. Re-seals an officer keystore
+    or an escrow custodian key under the new password."""
+    ident = guard(req.token, "account")
+    try:
+        return CORE.change_password(ident["user"], ident["role"],
+                                    req.old_password, req.new_password)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/officer/directory")
@@ -646,7 +690,7 @@ def api_keys(token: str):
 def api_keys_rotate(req: RotateReq):
     guard(req.token, "keys")
     try:
-        return CORE.rotate_key(req.rid.strip().upper(), req.reason)
+        return CORE.rotate_key(req.rid.strip().upper(), req.reason, req.password)
     except KeyError as e:
         raise HTTPException(404, str(e))
 
@@ -810,7 +854,11 @@ def api_attacklab_run(req: dict):
     src = os.path.join(USERS_DIR, os.path.basename(saved))
     if not os.path.exists(src):
         raise HTTPException(404, "no such recipient copy")
-    results = CORE.lab.matrix(src, req.get("doc_id"))
+    try:
+        release = CORE.lab_release()
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    results = CORE.lab.matrix(src, req.get("doc_id"), release)
     out = CORE.lab.export(results)
     return {"results": results, "files": out}
 
@@ -818,7 +866,10 @@ def api_attacklab_run(req: dict):
 @app.post("/api/batch/trace")
 def api_batch_trace(req: BatchReq):
     guard(req.token, "batch_trace")
-    return CORE.batch_trace(req.leak_names, req.doc_id)
+    try:
+        return CORE.batch_trace(req.leak_names, req.doc_id)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
 
 
 @app.get("/api/perf")
@@ -834,6 +885,8 @@ def api_viz(req: dict):
     guard(req.get("token", ""), "trace")
     try:
         return CORE.visualize(req["leak_name"], req.get("doc_id"))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
     except KeyError as e:
         raise HTTPException(404, str(e))
 

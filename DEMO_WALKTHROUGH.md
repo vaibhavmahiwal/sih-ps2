@@ -106,7 +106,7 @@ What to click: the button labeled DOC-XXXXXX → B — where XXXXXX is your doc 
 
 What you see: an amber distribute row (#5). Card 2's line becomes "DOC-XXXXXX … — access: B". Console: "KEM wrap + escrow for B on DOC-XXXXXX".
 
-What it means: the authority performed a fresh ML-KEM-768 encapsulation for B and delivered a key that only B's secret can open. Simultaneously the recovery secret was split into 3 Shamir shares across 3 authorities — any 2 together can reconstruct it, 1 alone cannot (2-of-3 escrow). Additionally the document's key on disk is itself sealed under the authority's own ML-KEM key — a stolen disk yields nothing.
+What it means: the authority performed a fresh ML-KEM-768 encapsulation for B and delivered a key that only B's secret can open. Simultaneously the recovery secret was split into 3 Shamir shares, each sealed to a different custodian's key, which is itself sealed under that custodian's password — any 2 custodians together can reconstruct it by typing their passwords, 1 alone cannot (2-of-3 escrow). Additionally the document's key on disk is itself sealed under the authority's own ML-KEM key — a stolen disk yields nothing.
 
 Say: "Access is granted per-person with post-quantum key wrapping, and the recovery secret is split 2-of-3 — no single admin can reconstruct it."
 

@@ -182,6 +182,7 @@
       <button data-v="docs"><span data-i="folder"></span>Documents<span class="n" id="nDoc">0</span></button>
       <button data-v="ledger"><span data-i="light"></span>Ledger</button>
       <span class="sp"></span>
+      <a href="#account" id="acctLink"><span data-i="key"></span>My password</a>
       <a href="/lab"><span data-i="flask"></span>Forensic lab</a>
       <a href="/guide"><span data-i="book"></span>Demo guide</a>
     </nav>
@@ -271,14 +272,34 @@
 
   // ---------------------------------------------------------------- router
   function go(v) {
-    if (!["officers", "cases", "docs", "ledger"].includes(v)) v = "cases";
+    if (!["officers", "cases", "docs", "ledger", "account"].includes(v)) v = "cases";
     S.v = v;
     history.replaceState(null, "", "#" + v);
     $$(".rail button").forEach((b) => b.setAttribute("aria-current", b.dataset.v === v ? "page" : "false"));
     $("#work").scrollTop = 0;
-    ({ officers: vOfficers, cases: vCases, docs: vDocs, ledger: vLedger })[v]();
+    ({ officers: vOfficers, cases: vCases, docs: vDocs, ledger: vLedger, account: vAccount })[v]();
   }
   $$(".rail button").forEach((b) => b.addEventListener("click", () => go(b.dataset.v)));
+  $("#acctLink").addEventListener("click", (e) => { e.preventDefault(); go("account"); });
+
+  function vAccount() {
+    $("#view").innerHTML = '<div class="vh"><div><h1>My password</h1><p>If you are an escrow custodian, changing it re-seals your custodian key, so the old password stops unlocking anything.</p></div></div>' +
+      '<form class="panel panel-b" id="pwForm" style="display:grid;gap:14px;max-width:460px" novalidate>' +
+      '<label class="field"><span>Current password</span><input class="input" id="pwOld" type="password" autocomplete="current-password"/></label>' +
+      '<label class="field"><span>New password (10+ characters)</span><input class="input" id="pwNew" type="password" autocomplete="new-password"/></label>' +
+      '<div class="err" id="pwErr" role="alert"></div><button class="btn primary" id="pwBtn" type="submit">' + icon("key") + "Change password</button></form>";
+    $("#pwForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("#pwErr").textContent = "";
+      await TS.busy($("#pwBtn"), async () => {
+        try {
+          const r = await TS.post("/api/account/password", auth({ old_password: $("#pwOld").value, new_password: $("#pwNew").value }));
+          $("#pwForm").reset();
+          TS.toast("Password changed" + (r.resealed.length ? "; re-sealed " + r.resealed.join(", ") : ""), "ok");
+        } catch (err) { $("#pwErr").textContent = err.message; }
+      });
+    });
+  }
   const fail = (e) => TS.toast(e.message || String(e), "bad");
 
   // ================================================================ OFFICERS
@@ -420,8 +441,10 @@
     await loadStatus();
     const reqs = (esc_.requests || []).filter((r) => r.case_id === c.case_id).sort((a, b) => (b.created || 0) - (a.created || 0));
     // an approved request governs the case; otherwise show the newest open one
-    const req = reqs.find((r) => ["APPROVED", "RELEASED"].includes(r.status)) || reqs.find((r) => r.status !== "DENIED") || null;
-    const approved = req && ["APPROVED", "RELEASED"].includes(req.status);
+    const req = reqs.find((r) => r.release_live) || reqs.find((r) => ["APPROVED", "RELEASED"].includes(r.status)) ||
+      reqs.find((r) => r.status !== "DENIED") || null;
+    // tracing needs the secrets two custodians released in THIS station run
+    const approved = !!(req && req.release_live);
     const hasEv = (c.evidence || []).length > 0;
     const traced = !!c.trace;
     const closed = /CLOSED|DISPUTED/.test(c.state);
@@ -495,49 +518,56 @@
 
   function escrowHTML(req, hasEv, closed) {
     if (!req) {
-      if (!hasEv) return '<p class="muted">File evidence first. Then two different authorities must approve before any escrowed key material is used.</p>';
+      if (!hasEv) return '<p class="muted">File evidence first. Then two different custodians must approve before any escrowed secret can be used.</p>';
       if (closed) return '<p class="muted">Closed without approval.</p>';
       return '<div class="row"><label class="field"><span>Reason for release</span><input class="input" id="escReason" placeholder="e.g. trace leaked brief to its reader"/></label><button class="btn primary" id="escReq">' + icon("key") + "Request approval</button></div>";
     }
     const ap = req.approvals || [];
-    const slot = (a, k) => a
-      ? '<div class="sealslot ok"><div class="h"><span class="stamp">' + icon("check") + "</span><span><b>" + esc(a.user) + "</b><small>signed with authority key " + esc(a.id) + "</small></span></div><small>" + TS.ago(a.ts) + "</small></div>"
-      : k === 0
-        ? '<div class="sealslot"><div class="h"><span class="stamp">' + icon("sign") + "</span><span><b>First approval</b><small>as " + esc(S.me.user) + "</small></span></div>" +
-          (closed ? "" : '<button class="btn primary sm" id="apMe">' + icon("sign") + "Approve as " + esc(S.me.user) + "</button>") + "</div>"
-        : '<div class="sealslot"><div class="h"><span class="stamp">' + icon("users") + "</span><span><b>Second approval</b><small>a different authority signs in here</small></span></div>" +
-          (closed ? "" : '<div class="row" style="gap:8px"><label class="field" style="min-width:110px"><span>Username</span><input class="input" id="coU" autocomplete="off" spellcheck="false"' + (S.demo ? ' placeholder="authority"' : "") + '/></label><label class="field" style="min-width:110px"><span>Password</span><input class="input" id="coP" type="password" autocomplete="off"/></label></div><button class="btn sm" id="apCo">' + icon("sign") + "Sign in and approve</button>") + "</div>";
+    // an approval counts only while its opened share is held in memory
+    const live = (a) => a && (req.release_live || (req.shares_waiting || []).includes(a.id));
     const mine = ap.find((a) => a.user === S.me.user);
-    const other = ap.find((a) => a.user !== S.me.user);
-    const first = mine || (ap.length && !other ? ap[0] : null);
-    const second = other && other !== first ? other : (ap.length > 1 ? ap[1] : null);
-    return '<div class="seals">' + slot(first, 0) + slot(second, 1) + "</div>" +
-      '<p class="muted" style="font-size:14px">Each approval is an ML-DSA signature by a separate authority key over this request. The approver is whoever is signed in; one account cannot approve twice.</p>';
+    const other = ap.find((a) => a.user !== S.me.user && live(a));
+    const stale = ap.length && !req.release_live && !ap.some(live);
+    const signed = (a) => '<div class="sealslot ok"><div class="h"><span class="stamp">' + icon("check") + "</span><span><b>" + esc(a.user) +
+      "</b><small>custodian " + esc(a.id) + " · signed and opened their share</small></span></div><small>" + TS.ago(a.ts) + "</small></div>";
+    const first = live(mine) ? signed(mine)
+      : '<div class="sealslot"><div class="h"><span class="stamp">' + icon("sign") + "</span><span><b>Your approval</b><small>your password unseals your custodian key</small></span></div>" +
+        (closed ? "" : '<label class="field"><span>Your password</span><input class="input" id="meP" type="password" autocomplete="current-password"/></label><button class="btn primary sm" id="apMe">' + icon("sign") + "Approve as " + esc(S.me.user) + "</button>") + "</div>";
+    const second = other ? signed(other)
+      : '<div class="sealslot"><div class="h"><span class="stamp">' + icon("users") + "</span><span><b>Second custodian</b><small>a different authority signs in here</small></span></div>" +
+        (closed ? "" : '<div class="row" style="gap:8px"><label class="field" style="min-width:110px"><span>Username</span><input class="input" id="coU" autocomplete="off" spellcheck="false"' + (S.demo ? ' placeholder="authority"' : "") + '/></label><label class="field" style="min-width:110px"><span>Password</span><input class="input" id="coP" type="password" autocomplete="off"/></label></div><button class="btn sm" id="apCo">' + icon("sign") + "Sign in and approve</button>") + "</div>";
+    return (stale ? '<p class="err" style="color:var(--amber)">' + icon("clock") + "<span>This request was approved before the station restarted. Released secrets are kept in memory only, so two custodians must approve again.</span></p>" : "") +
+      '<div class="seals">' + first + second + "</div>" +
+      '<p class="muted" style="font-size:14px">Each escrowed secret is split into three shares, each sealed to one custodian. An approval signs this request and opens that custodian\'s share; two different custodians are needed, and nothing released is ever written to disk.</p>';
   }
   function wireEscrow(c, req) {
     const rq = $("#escReq");
     if (rq) rq.addEventListener("click", () => TS.busy(rq, async () => {
-      try { await TS.post("/api/escrow/request", auth({ case_id: c.case_id, rid: "*", doc_id: c.doc_id || "*", requester: S.me.user, reason: $("#escReason").value.trim() || "trace leaked copy" })); caseWork(); }
+      try { await TS.post("/api/escrow/request", auth({ case_id: c.case_id, rid: "*", doc_id: c.doc_id || "*", reason: $("#escReason").value.trim() || "trace leaked copy" })); caseWork(); }
       catch (e) { fail(e); }
     }));
     const me = $("#apMe");
     if (me) me.addEventListener("click", () => TS.busy(me, async () => {
-      try { const r = await TS.post("/api/escrow/approve", auth({ request_id: req.request_id })); TS.toast("Approved (" + r.status + ")", "ok"); caseWork(); }
+      const p = $("#meP").value;
+      if (!p) { $("#meP").setAttribute("aria-invalid", "true"); TS.toast("Enter your password: it unseals your custodian key.", "bad"); return; }
+      try { await TS.post("/api/escrow/approve", auth({ request_id: req.request_id, password: p })); TS.toast("Approved: your share is open", "ok"); caseWork(); }
       catch (e) { fail(friendlyEscrow(e)); }
     }));
     const co = $("#apCo");
     if (co) co.addEventListener("click", () => TS.busy(co, async () => {
       const u = $("#coU").value.trim(), p = $("#coP").value;
-      if (!u || !p) { TS.toast("The second authority enters their own username and password.", "bad"); return; }
-      if (u === S.me.user) { TS.toast("A different authority must co-sign.", "bad"); return; }
+      if (!u || !p) { TS.toast("The second custodian enters their own username and password.", "bad"); return; }
+      if (u === S.me.user) { TS.toast("A different custodian must co-sign.", "bad"); return; }
       try {
         const l = await TS.post("/api/login", { username: u, password: p });
-        const r = await TS.post("/api/escrow/approve", { token: l.token, request_id: req.request_id });
-        TS.toast(u + " approved (" + r.status + ")", "ok"); caseWork();
-      } catch (e) { fail(e.status === 401 ? new Error("Second approver: wrong username or password.") : friendlyEscrow(e)); }
+        const r = await TS.post("/api/escrow/approve", { token: l.token, request_id: req.request_id, password: p });
+        TS.toast(u + " approved" + (r.release_live ? ": secrets released for this case" : ""), "ok"); caseWork();
+      } catch (e) { fail(e.status === 401 ? new Error("Second custodian: wrong username or password.") : friendlyEscrow(e)); }
     }));
   }
-  const friendlyEscrow = (e) => /already approved/.test(e.message) ? new Error("That account holds an authority key that has already signed. Another authority must approve.") :
+  const friendlyEscrow = (e) => /already approved/.test(e.message) ? new Error("That custodian has already approved. A different custodian must co-sign.") :
+    /does not unlock/.test(e.message) ? new Error("That password does not unlock the custodian key.") :
+    /holds no custodian key/.test(e.message) ? new Error("That account is not an escrow custodian.") :
     /lacks permission/.test(e.message) ? new Error("That account is not allowed to approve escrow.") : e;
 
   function wireTrace(c) {

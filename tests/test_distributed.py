@@ -8,7 +8,6 @@ import os
 
 import pytest
 
-from app.core.crypto import Authority
 from app.core.ledger import LedgerNetwork, NodeUnreachable
 
 PORTS = [8041, 8042, 8043]
@@ -17,7 +16,7 @@ PORTS = [8041, 8042, 8043]
 @pytest.fixture
 def dnet(tmp_path):
     import os
-    net = LedgerNetwork(Authority(), os.path.join(str(tmp_path), "ledger"),
+    net = LedgerNetwork(None, os.path.join(str(tmp_path), "ledger"),
                         distributed={"ports": PORTS, "spawn": True,
                                      "root": os.path.dirname(os.path.dirname(os.path.abspath(__file__)))})
     yield net
@@ -65,5 +64,5 @@ def test_remote_replicate_rejects_bad_prev(dnet):
 
 def test_kill_embedded_guidance():
     import tempfile
-    net = LedgerNetwork(Authority(), tempfile.mkdtemp())
+    net = LedgerNetwork(None, tempfile.mkdtemp())
     assert net.kill_node(0)["ok"] is False
