@@ -111,6 +111,16 @@ class EscrowBoard:
         rec = self.requests.get(req_id)
         if not rec or rec["status"] != "APPROVED":
             return False
+        return self.verify_sigs(req_id)
+
+    def verify_sigs(self, req_id: str) -> bool:
+        """Re-verify the 2-of-3 ML-DSA approvals whatever the status is —
+        lets an already-RELEASED request authorize a repeat trace without
+        consuming a new approval round."""
+        self._load()  # cross-process freshness: file is source of truth
+        rec = self.requests.get(req_id)
+        if not rec:
+            return False
         ok = 0
         binds = self._binds(rec)
         for a in rec["approvals"]:

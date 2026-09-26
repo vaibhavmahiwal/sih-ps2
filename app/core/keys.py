@@ -174,6 +174,26 @@ class KeyRegistry:
         audit.record("RECIPIENT_REVOKED", rid, key_id=active["key_id"])
         return active
 
+    def archive(self, rid: str) -> dict:
+        """REVOKED → ARCHIVED: keys leave the lookup set but their public
+        halves stay on disk forever, so historical attestations verify."""
+        self._load()  # cross-process freshness: file is source of truth
+        entry = self.reg.get(rid)
+        if not entry:
+            raise KeyError(f"unknown recipient {rid}")
+        if any(k["status"] == "ACTIVE" for k in entry["keys"]):
+            raise ValueError(f"{rid} still has an ACTIVE key — revoke first")
+        n = 0
+        for k in entry["keys"]:
+            if k["status"] == "REVOKED":
+                k["status"] = "ARCHIVED"
+                n += 1
+        if not n:
+            raise ValueError(f"{rid} has no REVOKED keys to archive")
+        self._save()
+        audit.record("ADMIN_ACTION", rid, action="keys_archived", count=n)
+        return {"rid": rid, "archived": n}
+
     # -- lookups -----------------------------------------------------------
     def active(self, rid: str):
         self._load()  # cross-process freshness: file is source of truth
@@ -191,11 +211,11 @@ class KeyRegistry:
         return None, None
 
     def verify_pk_for(self, rid: str, pk: bytes) -> bool:
-        """True if pk is ANY non-archived registered key of rid (historical
-        attestations verify against old keys)."""
+        """True if pk is ANY registered key of rid (historical attestations
+        verify against REVOKED and ARCHIVED keys too)."""
         self._load()  # cross-process freshness: file is source of truth
         for k in self.reg.get(rid, {}).get("keys", []):
-            if k["status"] in ("ACTIVE", "REVOKED", "ROTATION_PENDING"):
+            if k["status"] in ("ACTIVE", "REVOKED", "ROTATION_PENDING", "ARCHIVED"):
                 if base64.b64decode(k["pk"]) == pk:
                     return True
         return False

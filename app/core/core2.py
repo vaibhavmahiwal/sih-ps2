@@ -129,6 +129,9 @@ class TraceSealCore:
             self.sys._save_state()
         return rec
 
+    def archive_keys(self, rid: str) -> dict:
+        return self.keyreg.archive(rid)
+
     # ================================================================ items 13/14: policy
     def publish(self, name: str, pdf_bytes: bytes, policy: dict = None) -> dict:
         res = self.sys.upload_document(name, pdf_bytes)
@@ -170,10 +173,17 @@ class TraceSealCore:
         return r
 
     def decrypt(self, doc_id: str, rid: str, dpi: int = 150) -> dict:
-        """Policy-gated decrypt: expiry / recipient list / max sessions."""
+        """Policy-gated decrypt: expiry / recipient list / max sessions / revocation."""
         meta = self.sys.documents.get(doc_id)
         if not meta:
             raise KeyError(f"unknown document {doc_id}")
+        if not self.keyreg.is_active_recipient(rid):
+            self.sys.ledger.append("decrypt_denied", {
+                "doc_id": doc_id, "rid": rid, "code": "REVOKED",
+                "why": f"{rid} has no ACTIVE key (revoked or never enrolled)"})
+            audit.record("DECRYPT_DENIED_POLICY", rid, doc_id=doc_id, code="REVOKED")
+            return {"denied": True, "code": "REVOKED",
+                    "why": f"{rid} has no ACTIVE key (revoked or never enrolled)"}
         sessions_used = len(self.sys.sessions.get((doc_id, rid), []))
         gate = self.policies.check_decrypt(doc_id, rid, sessions_used)
         if not gate["ok"]:
@@ -278,17 +288,25 @@ class TraceSealCore:
                     if r["case_id"] == case_id and r["status"] == "APPROVED"
                     and self.escrow_board.release_authorized(r["request_id"])]
         if not approved:
+            # repeat trace after a successful run: the request is RELEASED but
+            # its 2-of-3 signatures still verify — no new approval round needed.
+            approved = [r for r in self.escrow_board.view().values()
+                        if r["case_id"] == case_id and r["status"] == "RELEASED"
+                        and self.escrow_board.verify_sigs(r["request_id"])]
+        if not approved:
             raise PermissionError(
                 f"case {case_id} has no APPROVED 2-of-3 escrow request — "
                 "file one and collect 2 AUTHORITY approvals first")
         req_id = approved[0]["request_id"]
+        first_run = approved[0]["status"] == "APPROVED"
         ev = next((e for e in c["evidence"] if e["evidence_id"] == evidence_id), None)
         if not ev:
             raise KeyError(f"evidence {evidence_id} not in case")
         path = os.path.join(EVIDENCE_DIR, ev["storage"])
         with open(path, "rb") as f:
             t = self.sys.trace_leak(f.read(), doc_id, case_id=case_id)
-        self.escrow_board.mark_released(req_id)  # after a successful trace only
+        if first_run:
+            self.escrow_board.mark_released(req_id)  # consume once; repeats re-verify sigs
         self.cases.attach_trace(case_id, t, t.get("proof_chain", {}))
         self.cases.custody_action(case_id, evidence_id, "WATERMARK_EXTRACTED", investigator,
                                   f"z={(t.get('best') or {}).get('z')}")
