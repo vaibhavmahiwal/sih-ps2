@@ -79,7 +79,13 @@ def _read_dek_parts(blob: bytes):
 
 
 class TraceSealSystem:
-    def __init__(self, root: str = None):
+    def __init__(self, root: str = None, ledger_mode: str = "embedded",
+                 node_ports: list = None):
+        """ledger_mode: "embedded" (default — in-process replicas, what the
+        tests and run_demo exercise) or "distributed" (one node_server.py OS
+        process per replica over loopback RPC — the demo vehicle; kill -9 a
+        node live and quorum holds). node_ports defaults to [8031,8032,8033]
+        (env TRACESEAL_PORTS overrides, comma-separated)."""
         self.root = root or ROOT
         self.storage = os.path.join(self.root, "storage")
         self.docs_dir = os.path.join(self.storage, "docs")
@@ -88,7 +94,16 @@ class TraceSealSystem:
         for d in (self.docs_dir, self.users_dir, self.leaks_dir):
             os.makedirs(d, exist_ok=True)
         self.authority = Authority()
-        self.ledger = LedgerNetwork(self.authority, os.path.join(self.storage, "ledger"))
+        if ledger_mode == "distributed":
+            ports = node_ports or [int(p) for p in
+                                   os.environ.get("TRACESEAL_PORTS",
+                                                  "8031,8032,8033").split(",")]
+            self.ledger = LedgerNetwork(
+                self.authority, os.path.join(self.storage, "ledger"),
+                distributed={"ports": ports, "spawn": True, "root": self.root})
+        else:
+            self.ledger = LedgerNetwork(self.authority,
+                                        os.path.join(self.storage, "ledger"))
         # ledger must verify checkpoints against the SAME authority object that
         # service persists — rebind after authority load (see _load_state).
         self.documents = {}   # doc_id -> meta (name, doc_hash, wrapped cts)

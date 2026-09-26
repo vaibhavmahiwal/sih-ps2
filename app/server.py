@@ -21,7 +21,8 @@ from app.core.audit import verify as audit_verify
 from app.core.core2 import TraceSealCore
 
 app = FastAPI(title="TraceSeal — SIH26237", version="4.0")
-CORE = TraceSealCore()
+_LEDGER_MODE = os.environ.get("TRACESEAL_LEDGER", "embedded")
+CORE = TraceSealCore(ledger_mode=_LEDGER_MODE)
 SYSTEM = CORE.sys   # legacy direct access kept for tamper lab file serving
 
 USERS_DIR, LEAKS_DIR = SYSTEM.users_dir, SYSTEM.leaks_dir
@@ -175,6 +176,16 @@ class BatchReq(BaseModel):
 @app.get("/")
 def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
+
+
+@app.get("/app")
+def app_view():
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
+
+
+@app.get("/guide")
+def guide():
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "documentation.html"))
 
 
 @app.post("/api/login")
@@ -500,6 +511,29 @@ def api_tamper(req: TamperReq):
 def api_heal(req: HealReq):
     guard(req.token, "heal")
     return SYSTEM.ledger.heal(max(0, min(2, req.node)))
+
+
+@app.post("/api/node/kill")
+def api_node_kill(req: dict):
+    """SIGKILL a ledger node PROCESS (heal perm) — the live-failure demo.
+    Embedded ledgers have no processes: 409 with guidance."""
+    guard(req.get("token", ""), "heal")
+    net = SYSTEM.ledger
+    if not getattr(net, "distributed", None):
+        raise HTTPException(409, "embedded ledger has no OS processes — "
+                                 "set TRACESEAL_LEDGER=distributed and restart")
+    return net.kill_node(max(0, min(2, int(req.get("node", 0)))))
+
+
+@app.post("/api/node/restart")
+def api_node_restart(req: dict):
+    """Respawn a killed node process and heal it from quorum (heal perm)."""
+    guard(req.get("token", ""), "heal")
+    net = SYSTEM.ledger
+    if not getattr(net, "distributed", None):
+        raise HTTPException(409, "embedded ledger has no OS processes — "
+                                 "set TRACESEAL_LEDGER=distributed and restart")
+    return net.restart_node(max(0, min(2, int(req.get("node", 0)))))
 
 
 @app.post("/api/checkpoint")

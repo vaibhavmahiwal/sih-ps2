@@ -5,8 +5,12 @@ admin tampering with one node is overruled by the other two.
 import hashlib
 import json
 import os
+import signal
+import subprocess
+import sys
 import threading
 import time
+import urllib.request
 
 from .crypto import SHA3, SHA256
 
@@ -110,6 +114,95 @@ class LedgerNode:
         self._persist()
 
 
+class NodeUnreachable(ConnectionError):
+    """A ledger node process did not answer (killed, crashed, or never started)."""
+
+
+class RemoteLedgerNode:
+    """Proxy for one node_server.py process. Same attribute/method surface as
+    LedgerNode: `.rows` / `.checkpoints` read live from the process,
+    mutations go over loopback RPC. Unreachable processes raise
+    NodeUnreachable — the network treats that as a failed replica, never as
+    a silent OK (quorum math stays honest)."""
+
+    def __init__(self, node_id: int, port: int, timeout: float = 10.0):
+        self.node_id = node_id
+        self.port = port
+        self.timeout = timeout
+        self.online = True   # logical flag; process death is detected by reachability
+        self.path = None     # (no local file — the process owns its store)
+
+    def _op(self, op: str, **kw):
+        url = f"http://127.0.0.1:{self.port}/op"
+        try:
+            req = urllib.request.Request(
+                url, data=json.dumps({"op": op, **kw}).encode(),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                res = json.loads(r.read().decode())
+        except Exception as e:
+            raise NodeUnreachable(f"node{self.node_id} unreachable: {e!r}")
+        if not res.get("ok", True):
+            raise NodeUnreachable(f"node{self.node_id} refused {op}: {res.get('why')}")
+        return res
+
+    def ping(self) -> bool:
+        try:
+            return bool(self._op("ping").get("ok"))
+        except NodeUnreachable:
+            return False
+
+    @property
+    def rows(self):
+        return self._op("get_state")["rows"]
+
+    @property
+    def checkpoints(self):
+        return self._op("get_state")["checkpoints"]
+
+    def replicate(self, row: dict) -> bool:
+        if not self.online:
+            return False
+        return bool(self._op("replicate", row=row).get("accepted", False))
+
+    def verify(self) -> dict:
+        return self._op("verify")["result"]
+
+    def merkle_root(self, up_to: int) -> str:
+        return self._op("merkle_root", up_to=up_to)["root"]
+
+    def last_hash(self) -> str:
+        return self._op("last_hash")["hash"]
+
+    def append_checkpoint(self, cp: dict) -> dict:
+        return self._op("append_checkpoint", cp=cp)
+
+    def set_state(self, rows: list, checkpoints: list) -> dict:
+        return self._op("set_state", rows=rows, checkpoints=checkpoints)
+
+    def set_online(self, online: bool) -> dict:
+        self.online = bool(online)
+        try:
+            return self._op("set_online", online=bool(online))
+        except NodeUnreachable:
+            return {"ok": True, "online": self.online}
+
+    def tamper_delete(self, i: int):
+        self._op("tamper_delete", i=i)
+
+    def tamper_edit(self, i: int):
+        self._op("tamper_edit", i=i)
+
+    def tamper_reorder(self, i: int):
+        self._op("tamper_reorder", i=i)
+
+    def tamper_truncate_tail(self):
+        self._op("tamper_truncate")
+
+    def _persist(self):
+        self.ping()  # no-op: the node process persists on every mutation
+
+
 def struct_time_pack(ts: float) -> bytes:
     import struct
     return struct.pack("<d", ts)
@@ -120,11 +213,26 @@ class LedgerNetwork:
 
     QUORUM = 2
 
-    def __init__(self, authority, dirpath: str):
+    def __init__(self, authority, dirpath: str, distributed: dict = None):
+        """Embedded (default): 3 LedgerNode objects in-process — what the
+        tests and run_demo exercise. Distributed: {"ports": [p0,p1,p2],
+        "spawn": True, "root": <project root>} — one node_server.py OS
+        process per replica over loopback RPC (air-gap safe: 127.0.0.1 only).
+        Spawned processes are owned here: kill_node/restart_node/close."""
         self.authority = authority
         self.dirpath = dirpath  # checkpoints/exports live beside the node stores
-        self.nodes = [LedgerNode(i, dirpath) for i in range(3)]
         self.lock = threading.Lock()
+        self.distributed = distributed
+        self._procs = {}
+        if distributed:
+            ports = distributed["ports"]
+            self.nodes = [RemoteLedgerNode(i, ports[i],
+                                           distributed.get("timeout", 10.0))
+                          for i in range(3)]
+            if distributed.get("spawn"):
+                self._spawn_all(distributed)
+        else:
+            self.nodes = [LedgerNode(i, dirpath) for i in range(3)]
         mx = 0
         for n in self.nodes:
             for r in n.rows:
@@ -133,6 +241,87 @@ class LedgerNetwork:
         self.seq = mx
         self.salt = b"traceseal-pn-salt-v1"
 
+    # ------------------------------------------------------- process control
+    def _server_cmd(self, i: int, port: int):
+        return [sys.executable,
+                os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "node_server.py"),
+                "--node", str(i), "--dir", self.dirpath, "--port", str(port)]
+
+    def _spawn_one(self, i: int):
+        root = (self.distributed or {}).get("root") or os.getcwd()
+        self._procs[i] = subprocess.Popen(
+            self._server_cmd(i, self.nodes[i].port), cwd=root,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _spawn_all(self, distributed: dict):
+        for i in range(3):
+            self._spawn_one(i)
+        deadline = time.time() + distributed.get("spawn_timeout", 25.0)
+        for n in self.nodes:
+            while not n.ping():
+                if time.time() > deadline:
+                    raise RuntimeError(
+                        f"ledger node{n.node_id} did not come up "
+                        f"(port {n.port}) — is something else bound there?")
+                time.sleep(0.2)
+
+    def _up(self, n) -> bool:
+        """Effective availability: logical flag AND (for remotes) reachability."""
+        if not n.online:
+            return False
+        if isinstance(n, RemoteLedgerNode):
+            return n.ping()
+        return True
+
+    def kill_node(self, node: int) -> dict:
+        """SIGKILL a spawned node process — the live-failure demo. The other
+        two keep quorum; the victim's disk store survives for restart+heal."""
+        p = self._procs.get(node)
+        if p is None:
+            return {"ok": False,
+                    "why": f"node{node} is not a spawned process here"}
+        p.send_signal(signal.SIGKILL)
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        self._procs.pop(node, None)
+        alive = sum(1 for n in self.nodes if self._up(n))
+        return {"ok": True,
+                "why": f"node{node} process KILLED → {alive}/3 alive · "
+                       f"{'QUORUM AVAILABLE' if alive >= self.QUORUM else 'WRITE BLOCKED'}"}
+
+    def restart_node(self, node: int) -> dict:
+        """Respawn a killed node process (reloads its disk store) and heal it
+        from the healthy majority — the full crash-recovery story in one call."""
+        if not self.distributed:
+            return {"ok": False, "why": "embedded ledger has no processes"}
+        if node in self._procs:
+            return {"ok": False, "why": f"node{node} process still running — kill it first"}
+        self._spawn_one(node)
+        deadline = time.time() + 25.0
+        while not self.nodes[node].ping():
+            if time.time() > deadline:
+                return {"ok": False, "why": f"node{node} did not restart"}
+            time.sleep(0.2)
+        h = self.heal(node)
+        return {"ok": h["ok"],
+                "why": f"node{node} process restarted; {h['why']}"}
+
+    def close(self):
+        """Terminate owned node processes (test teardown / shutdown)."""
+        for i, p in list(self._procs.items()):
+            try:
+                p.terminate()
+                p.wait(timeout=5)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+            self._procs.pop(i, None)
+
     def append(self, rtype: str, payload: dict, ts=None) -> dict:
         """Station-coordinated quorum append. Returns {ack, seq, row, acked_by}."""
         with self.lock:
@@ -140,7 +329,11 @@ class LedgerNetwork:
             # (restart/heal previously reset a pure counter and duplicated seqs).
             mx = self.seq
             for n in self.nodes:
-                for r in n.rows:
+                try:
+                    rows = n.rows
+                except NodeUnreachable:
+                    continue
+                for r in rows:
                     if r.get("seq", 0) > mx:
                         mx = r["seq"]
             self.seq = mx + 1
@@ -150,44 +343,70 @@ class LedgerNetwork:
             payload_hash = SHA256(payload_bytes).hex()
             acks = []
             for attempt in range(2):  # retry once with fresh prev from a synced node
-                synced = max(self.nodes, key=lambda n: (n.online, len(n.rows)))
+                up = [n for n in self.nodes if self._up(n)]
+                if not up:
+                    return {"ack": False, "seq": seq, "row": {},
+                            "acked_by": acks}
+                synced = max(up, key=lambda n: len(n.rows))
                 prev_h = synced.last_hash()
                 row = {"seq": seq, "ts": ts, "prev_h": prev_h, "payload_hash": payload_hash,
                        "type": rtype, "payload": payload_bytes.decode()}
                 row["h"] = LedgerNode.row_hash(seq, ts, prev_h, payload_hash, rtype)
-                acks = [n.node_id for n in self.nodes if n.replicate(row)]
+                acks = []
+                for n in self.nodes:
+                    try:
+                        if n.replicate(row):
+                            acks.append(n.node_id)
+                    except NodeUnreachable:
+                        continue  # dead replica: quorum math, not an error
                 if len(acks) >= self.QUORUM:
                     return {"ack": True, "seq": seq, "row": row, "acked_by": acks}
             return {"ack": False, "seq": seq, "row": row, "acked_by": acks}
 
+    def _store_checkpoint(self, n, up_to: int, root: str, sigs) -> None:
+        cp = {"up_to_seq": up_to, "root": root, "sigs": sigs}
+        if isinstance(n, RemoteLedgerNode):
+            try:
+                n.append_checkpoint(cp)
+            except NodeUnreachable:
+                pass  # dead replica misses this checkpoint; heal covers it
+        else:
+            n.checkpoints.append(cp)
+            n._persist()
+
     def checkpoint(self) -> dict:
-        up_to = min(len(n.rows) for n in self.nodes if n.online) or len(self.nodes[0].rows)
+        up = [n for n in self.nodes if self._up(n)]
+        up_to = min([len(n.rows) for n in up], default=0) \
+            or len(self.nodes[0].rows)
         # up_to is a ROW COUNT; coverage check uses row counts, not seq numbers
         # (seq is monotonic but may skip after restarts — never equate the two).
         root = self.nodes[0].merkle_root(up_to)
         cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
         for n in self.nodes:
             if n.online:
-                n.checkpoints.append({"up_to_seq": up_to, "root": root,
-                                      "sigs": cp["sigs"]})
-                n._persist()
+                self._store_checkpoint(n, up_to, root, cp["sigs"])
         return cp
 
     def auto_checkpoint(self) -> dict:
         """Seal a fresh 2-of-3 checkpoint over the current chain (the tracer
         calls this when the newest attestation predates checkpoint coverage, so
         a live trace always demonstrates signed Merkle coverage). No-op if empty."""
-        online = [n for n in self.nodes if n.online]
+        online = [n for n in self.nodes if self._up(n)]
         if not online:
             return {"ok": False, "why": "all nodes offline"}
-        up_to = min(len(n.rows) for n in online)
+        try:
+            up_to = min(len(n.rows) for n in online)
+        except NodeUnreachable:
+            return {"ok": False, "why": "quorum unreachable mid-checkpoint"}
         if up_to == 0:
             return {"ok": False, "why": "no rows to cover"}
-        root = self.nodes[0].merkle_root(up_to)
+        try:
+            root = self.nodes[0].merkle_root(up_to)
+        except NodeUnreachable:
+            root = online[0].merkle_root(up_to)
         cp = self.authority.sign_checkpoint(bytes.fromhex(root), up_to)
         for n in online:
-            n.checkpoints.append({"up_to_seq": up_to, "root": root, "sigs": cp["sigs"]})
-            n._persist()
+            self._store_checkpoint(n, up_to, root, cp["sigs"])
         return {"ok": True, "why": f"checkpoint sealed: up_to={up_to} rows, "
                                    f"root={root[:12]}…, sigs 2-of-3"}
 
@@ -196,7 +415,17 @@ class LedgerNetwork:
         Seq here is the attestation row's seq; coverage is approximated by
         row count since seq is monotonic-increasing with rows."""
         best = None
-        for cp in self.nodes[0].checkpoints:
+        try:
+            cps0 = self.nodes[0].checkpoints
+        except NodeUnreachable:
+            cps0 = []
+            for n in self.nodes[1:]:
+                try:
+                    cps0 = n.checkpoints
+                    break
+                except NodeUnreachable:
+                    continue
+        for cp in cps0:
             # checkpoint stores row-count in up_to_seq (legacy name) + sigs
             if cp.get("up_to_seq", 0) >= 1:
                 ok = self.authority.verify_checkpoint_with(
@@ -222,10 +451,26 @@ class LedgerNetwork:
     def verify_all(self) -> dict:
         out = {}
         for n in self.nodes:
-            out[f"node{n.node_id}"] = n.verify() if n.online else {"ok": None, "why": "OFFLINE"}
+            name = f"node{n.node_id}"
+            if not n.online:
+                out[name] = {"ok": None, "why": "OFFLINE"}
+                continue
+            try:
+                out[name] = n.verify()
+            except NodeUnreachable:
+                out[name] = {"ok": False,
+                             "why": f"node{n.node_id} process UNREACHABLE (killed?) — "
+                                    "restart it, then heal"}
+                continue
             # checkpoint signature enforcement (2-of-3) — previously unchecked.
-            if n.online:
-                for cp in n.checkpoints:
+            try:
+                cps = n.checkpoints
+            except NodeUnreachable:
+                out[name] = {"ok": False,
+                             "why": f"node{n.node_id} process UNREACHABLE (killed?) — "
+                                    "restart it, then heal"}
+                continue
+            for cp in cps:
                     sigs = cp.get("sigs")
                     if not sigs:
                         out[f"node{n.node_id}"] = {
@@ -240,10 +485,22 @@ class LedgerNetwork:
                             "ok": False,
                             "why": f"checkpoint up_to={cp.get('up_to_seq')} sigs {ok}/2 → REJECTED"}
                         break
-        # cross-node equality
-        h0 = [r["h"] for r in self.nodes[0].rows]
+        # cross-node equality (unreachable replicas are skipped, not compared)
+        try:
+            h0 = [r["h"] for r in self.nodes[0].rows]
+        except NodeUnreachable:
+            h0 = None
         for n in self.nodes[1:]:
-            if n.online and [r["h"] for r in n.rows] != h0:
+            if not n.online:
+                continue
+            try:
+                hn = [r["h"] for r in n.rows]
+            except NodeUnreachable:
+                out["divergence"] = {"ok": False,
+                                     "why": f"node{n.node_id} UNREACHABLE (killed?) — "
+                                            "restart it, then heal"}
+                continue
+            if h0 is not None and hn != h0:
                 out["divergence"] = {"ok": False, "why": f"node{n.node_id} diverges from node0"}
         return out
 
@@ -251,42 +508,83 @@ class LedgerNetwork:
     # (row indexes are clamped: the UI sends row=-1 meaning "a recent row",
     # and an empty ledger reports honestly instead of IndexError)
     def attack_delete_row(self, node: int, i: int) -> dict:
-        if not self.nodes[node].rows:
+        try:
+            rows = self.nodes[node].rows
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
+        if not rows:
             return {"ok": False, "why": "ledger is empty — publish something first"}
         i = max(0, min(i, len(self.nodes[node].rows) - 1))
-        self.nodes[node].tamper_delete(i)
+        try:
+            self.nodes[node].tamper_delete(i)
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
         return self._detection(node)
 
     def attack_edit_row(self, node: int, i: int) -> dict:
-        if not self.nodes[node].rows:
+        try:
+            rows = self.nodes[node].rows
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
+        if not rows:
             return {"ok": False, "why": "ledger is empty — publish something first"}
         i = max(0, min(i, len(self.nodes[node].rows) - 1))
-        self.nodes[node].tamper_edit(i)
+        try:
+            self.nodes[node].tamper_edit(i)
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
         return self._detection(node)
 
     def attack_reorder(self, node: int, i: int) -> dict:
-        if len(self.nodes[node].rows) < 2:
+        try:
+            nrows = len(self.nodes[node].rows)
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
+        if nrows < 2:
             return {"ok": False, "why": "need ≥2 rows to reorder — publish something first"}
         i = max(0, min(i, len(self.nodes[node].rows) - 2))
-        self.nodes[node].tamper_reorder(i)
+        try:
+            self.nodes[node].tamper_reorder(i)
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
         return self._detection(node)
 
     def attack_truncate_tail(self, node: int) -> dict:
-        if not self.nodes[node].rows:
+        try:
+            rows = self.nodes[node].rows
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
+        if not rows:
             return {"ok": False, "why": "ledger is empty — publish something first"}
-        self.nodes[node].tamper_truncate_tail()
+        try:
+            self.nodes[node].tamper_truncate_tail()
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE"}
         return self._detection(node)
 
     def attack_forged_checkpoint(self) -> dict:
-        up_to = max(1, len(self.nodes[0].rows))
-        root = self.nodes[0].merkle_root(up_to)
+        ref = None
+        for n in self.nodes:
+            try:
+                ref = n
+                _ = len(n.rows)
+                break
+            except NodeUnreachable:
+                continue
+        if ref is None:
+            return {"ok": False, "why": "all nodes unreachable — nothing to forge against"}
+        up_to = max(1, len(ref.rows))
+        root = ref.merkle_root(up_to)
         forged = self.authority.forge_checkpoint_single_key(bytes.fromhex(root), up_to)
         ok = self.authority.verify_checkpoint_with(forged)
         return {"ok": ok < 2, "why": f"forged checkpoint → {ok} of 2 signatures valid → "
                                       f"{'REJECTED' if ok < 2 else 'ACCEPTED (?!)'}"}
 
     def _detection(self, node: int) -> dict:
-        res = self.nodes[node].verify()
+        try:
+            res = self.nodes[node].verify()
+        except NodeUnreachable:
+            res = {"ok": False, "why": f"node{node} process UNREACHABLE"}
         cross = self.verify_all()
         detected = not res["ok"] or "divergence" in cross
         why = res["why"] if not res["ok"] else cross.get("divergence", {}).get(
@@ -296,29 +594,72 @@ class LedgerNetwork:
     def heal(self, node: int) -> dict:
         """Quorum recovery: rebuild a tampered node from a replica whose chain
         verifies. Demonstrates why distribution beats a single ledger file."""
-        donor = next((n for n in self.nodes
-                      if n.online and n.node_id != node and n.verify()["ok"]), None)
+        donor = None
+        for n in self.nodes:
+            if not n.online or n.node_id == node:
+                continue
+            try:
+                ok = n.verify()["ok"]
+            except NodeUnreachable:
+                continue
+            if ok:
+                donor = n
+                break
         if donor is None:
             return {"ok": False, "why": "no clean donor node — quorum lost"}
         victim = self.nodes[node]
-        victim.rows = json.loads(json.dumps(donor.rows))
-        victim.checkpoints = json.loads(json.dumps(donor.checkpoints))
-        victim._persist()
-        res = victim.verify()
+        try:
+            drows = json.loads(json.dumps(donor.rows))
+            dcps = json.loads(json.dumps(donor.checkpoints))
+            if isinstance(victim, RemoteLedgerNode):
+                victim.set_state(drows, dcps)
+            else:
+                victim.rows = drows
+                victim.checkpoints = dcps
+                victim._persist()
+            res = victim.verify()
+        except NodeUnreachable:
+            return {"ok": False, "why": f"node{node} process UNREACHABLE — restart it first"}
         return {"ok": res["ok"], "why": f"node{node} rebuilt from node{donor.node_id}: {res['why']}"}
 
     def status(self) -> dict:
-        return {f"node{n.node_id}": {"rows": len(n.rows), "online": n.online,
-                                     "checkpoints": len(n.checkpoints)} for n in self.nodes}
+        out = {}
+        for n in self.nodes:
+            try:
+                out[f"node{n.node_id}"] = {"rows": len(n.rows), "online": n.online,
+                                          "checkpoints": len(n.checkpoints)}
+            except NodeUnreachable:
+                out[f"node{n.node_id}"] = {"rows": "?", "online": n.online,
+                                          "checkpoints": "?",
+                                          "note": "process UNREACHABLE"}
+        return out
 
     def rows_view(self, limit=200):
-        return list(reversed(self.nodes[0].rows[-limit:]))
+        try:
+            rows = self.nodes[0].rows
+        except NodeUnreachable:
+            for n in self.nodes[1:]:
+                try:
+                    rows = n.rows
+                    break
+                except NodeUnreachable:
+                    continue
+            else:
+                return []
+        return list(reversed(rows[-limit:]))
 
     # ------------------------------------------------------------- node lifecycle (item 17/18)
     def set_node_state(self, node: int, online: bool) -> dict:
         """Simulate a node going OFFLINE / rejoining. Quorum math reacts live:
         3 online → 3/3 · 1 offline → 2/3 QUORUM AVAILABLE · 2 offline → WRITE BLOCKED."""
-        self.nodes[node].online = bool(online)
+        n = self.nodes[node]
+        if isinstance(n, RemoteLedgerNode):
+            try:
+                n.set_online(bool(online))  # sets proxy flag + process flag
+            except NodeUnreachable:
+                n.online = bool(online)
+        else:
+            n.online = bool(online)
         online_n = sum(1 for n in self.nodes if n.online)
         quorum = "QUORUM AVAILABLE" if online_n >= self.QUORUM else "WRITE BLOCKED"
         return {"ok": True, "why": f"node{node} {'ONLINE' if online else 'OFFLINE'} → "
@@ -330,12 +671,25 @@ class LedgerNetwork:
         chain validity, checkpoint validity, latest sequence."""
         per = {}
         for n in self.nodes:
-            v = n.verify() if n.online else {"ok": None, "why": "OFFLINE"}
-            per[f"node{n.node_id}"] = {"online": n.online, "rows": len(n.rows),
-                                       "checkpoints": len(n.checkpoints),
+            if not n.online:
+                v = {"ok": None, "why": "OFFLINE"}
+            else:
+                try:
+                    v = n.verify()
+                except NodeUnreachable:
+                    v = {"ok": False, "why": "process UNREACHABLE"}
+            try:
+                nrows, ncps = len(n.rows), len(n.checkpoints)
+            except NodeUnreachable:
+                nrows, ncps = "?", "?"
+            per[f"node{n.node_id}"] = {"online": n.online, "rows": nrows,
+                                       "checkpoints": ncps,
                                        "chain_ok": v.get("ok"), "why": v.get("why")}
-        online_n = sum(1 for n in self.nodes if n.online)
-        cps = self.nodes[0].checkpoints
+        online_n = sum(1 for n in self.nodes if self._up(n))
+        try:
+            cps = self.nodes[0].checkpoints
+        except NodeUnreachable:
+            cps = []
         cp_ok = True
         for cp in cps:
             if self.authority.verify_checkpoint_with(
