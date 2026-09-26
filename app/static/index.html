@@ -179,7 +179,7 @@
     <h1>TRACE<b>SEAL</b> · Command Center</h1>
     <div class="sub">SIH 2026 · SIH26237 · MoD — post-quantum leak attribution · v3.1</div>
   </div>
-  <div class="pill"><span class="dot" id="netdot"></span><span id="netlabel">3-node ledger · live</span></div>
+  <div class="pill"><span class="dot" id="netdot"></span><span id="netlabel">3-node ledger · live</span><span style="opacity:.5">·</span><b id="meHead">not logged in</b></div>
 </header>
 
 <!-- ============ LANDING (front door) ============ -->
@@ -209,7 +209,10 @@
   <button class="tab" id="tab6" onclick="showTab(6)"><span class="tn">6</span>Ledger · Attack Lab</button>
 </nav>
 
-<!-- ============ LOGIN BAR (RBAC: every action runs as someone) ============ -->
+<!-- ============ PANEL 1 ============ -->
+<section class="panel active" id="panel1">
+  <div class="panelhead">Step 0 — sign in (once): every action runs as somebody · Step 1 — register the authority's assets</div>
+<!-- ============ LOGIN (RBAC: sign in once at the start) ============ -->
 <div class="card" id="loginbar">
   <div class="login-grid">
     <input id="luser" placeholder="username (e.g. admin)" value="admin"/>
@@ -224,12 +227,9 @@
       <button class="pillbtn" onclick="loginAs('auditor')">auditor</button>
     <span class="kv me"><span>Acting as&nbsp;</span><b id="meLabel">— not logged in —</b></span>
   </div>
-  <div class="hint">Demo passwords are <b>username_pass</b> (e.g. admin_pass). Admin is the system owner (all permissions); other roles are least-privilege — try TRACE as recipient_b and watch it refuse.</div>
+  <div class="hint">Demo passwords are <b>username_pass</b> (e.g. admin_pass). Admin is the system owner (all permissions); other roles are least-privilege — try TRACE as recipient_b and watch it refuse. Signed in as <b>admin</b>? Go to Tab 2 — you will not need this card again unless you switch roles.</div>
 </div>
 
-<!-- ============ PANEL 1 ============ -->
-<section class="panel active" id="panel1">
-  <div class="panelhead">Step 1 — register the authority's assets: the document and the recipients</div>
   <div class="card">
     <h2><span class="n">1</span> Authority · Enroll &amp; Publish</h2>
     <div class="row"><input id="rid" placeholder="recipient id (e.g. B)" value="B"/></div>
@@ -475,6 +475,7 @@ async function login(){
     TOK=r.j.token; ME={user:r.j.user,role:r.j.role};
     try{ localStorage.setItem("ts_token",TOK); }catch(e){}
     $("meLabel").textContent=`${ME.user} (${ME.role})`;
+    $("meHead").textContent=`${ME.user} (${ME.role})`;
     log(`✓ logged in as ${ME.user} — role ${ME.role}`, "g"); refresh();
   }catch(e){ log("✗ login failed", "r"); }
 }
@@ -790,7 +791,8 @@ try{ if(window.location.hash==="#/app"||window.location.pathname==="/app") enter
   if(!TOK) return;
   try{
     const u = await fetch("/api/users?token="+encodeURIComponent(TOK)).then(r=>r.ok?r.json():null);
-    if(u){ $("meLabel").textContent = "restored session — re-login to confirm role"; }
+    if(u){ $("meLabel").textContent = "restored session — re-login to confirm role";
+      $("meHead").textContent = "session restored"; }
     else { TOK=""; try{localStorage.removeItem("ts_token");}catch(e){} }
   }catch(e){}
 })();
