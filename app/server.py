@@ -177,6 +177,16 @@ def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
 
 
+@app.get("/app")
+def app_view():
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
+
+
+@app.get("/guide")
+def guide():
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "documentation.html"))
+
+
 @app.post("/api/login")
 def api_login(req: LoginReq):
     try:
