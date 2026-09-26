@@ -571,10 +571,10 @@ POST /api/upload_demo
 </code></pre>
 <p>Returns recent ledger rows plus node verification status.</p>
 <h2 id="section-34" class="section">Artifact download</h2>
-<pre><code class="language-http">GET /api/file/users/{name}
-GET /api/file/leaks/{name}
+<pre><code class="language-http">GET /api/file/users/{name}?token=...
+GET /api/file/leaks/{name}?token=...
 </code></pre>
-<p>Serves generated recipient copies and leak artifacts.</p>
+<p>Serves generated recipient copies and leak artifacts. Both require a login token: recipient copies additionally enforce the document export policy; leak artifacts (case evidence) require trace or evidence-upload permission.</p>
 <hr />
 <h1>19. Frontend command center</h1>
 <p>The UI is a single self-contained HTML page at:</p>

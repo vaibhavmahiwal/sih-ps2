@@ -445,11 +445,54 @@ class TraceSealCore:
             t = self.sys.trace_leak(f.read(), doc_id, case_id=case_id)
         if first_run:
             self.escrow_board.mark_released(req_id)  # consume once; repeats re-verify sigs
-        self.cases.attach_trace(case_id, t, t.get("proof_chain", {}))
+        proof = dict(t.get("proof_chain", {}))
+        proof["station"] = self._station_record(t)
+        self.cases.attach_trace(case_id, t, proof,
+                                self._identity_record(t))
         self.cases.custody_action(case_id, evidence_id, "WATERMARK_EXTRACTED", investigator,
                                   f"z={(t.get('best') or {}).get('z')}")
         self.cases.custody_action(case_id, evidence_id, "REPORTED", investigator)
         return t
+
+    def _identity_record(self, t: dict):
+        """§38 identity block: navy profile + key fingerprint for the winner."""
+        best = t.get("best") or {}
+        rid = best.get("recipient")
+        if not rid:
+            return None
+        try:
+            prof = self.officers.view(rid)
+            ident = {"navy_id": prof["navy_id"], "name": prof["name"],
+                     "rank": prof.get("rank_or_designation"),
+                     "key_id": prof.get("key_id"),
+                     "status": prof.get("computed_status")}
+        except KeyError:
+            ident = {"navy_id": rid}
+        try:
+            ident["ml_dsa_pk_fp"] = self.sys.authority.registry[rid]["pk"][:16].hex() + "…"
+        except (KeyError, TypeError):
+            pass
+        return ident
+
+    def _station_record(self, t: dict):
+        """Authoritative ledger time for the attributed session (§25): seq +
+        station-appended_at pulled from the station_receipt row."""
+        best = t.get("best") or {}
+        doc_id, sess = t.get("doc_id"), (best.get("session") or "")
+        if not doc_id or not sess:
+            return None
+        for r in self.sys.ledger.nodes[0].rows:
+            if r["type"] != "station_receipt":
+                continue
+            try:
+                p = json.loads(r["payload"])
+            except Exception:
+                continue
+            if p.get("session_id", "").startswith(sess):
+                return {"seq": p.get("seq"),
+                        "appended_at": p.get("appended_at_ref"),
+                        "sigs": len(p.get("sigs", []))}
+        return None
 
     def case_report_json(self, case_id: str) -> str:
         return self.cases.export_json(case_id)

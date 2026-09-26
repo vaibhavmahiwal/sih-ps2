@@ -187,6 +187,18 @@ class BatchReq(BaseModel):
 
 
 # ------------------------------------------------------------------ public
+# DEMO MODE (§40): attack-simulation endpoints (tamper, process kill/restart,
+# recovery drill) exist for the SIH demo and are ON by default with a visible
+# banner. Set TRACESEAL_DEMO=0 in production: they 403, everything else works.
+DEMO_MODE = os.environ.get("TRACESEAL_DEMO", "1") == "1"
+
+
+def demo_required():
+    if not DEMO_MODE:
+        raise HTTPException(403, "demo attack simulation is disabled "
+                                 "(TRACESEAL_DEMO=0) — healing/verify stay available")
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
@@ -251,6 +263,7 @@ def api_status():
 
     st["copies"] = _recent(USERS_DIR)
     st["leaks"] = _recent(LEAKS_DIR)
+    st["demo_mode"] = DEMO_MODE
     st["audit"] = audit_verify()
     return st
 
@@ -310,9 +323,23 @@ def api_health():
 
 
 @app.get("/api/upload_demo")
+def api_upload_demo_get(token: str = ""):
+    return _upload_demo(token)
+
+
 @app.post("/api/upload_demo")
-def api_upload_demo():
-    """Publish the built-in classified demo brief (same asset as demo/run_demo.py)."""
+def api_upload_demo_post(req: dict):
+    return _upload_demo(req.get("token", ""))
+
+
+def _upload_demo(token: str):
+    """Publish the built-in classified demo brief (same asset as demo/run_demo.py).
+    Authenticated callers need publish permission; bare calls are demo-mode
+    convenience (disabled with TRACESEAL_DEMO=0)."""
+    if token:
+        guard(token, "publish")
+    elif not DEMO_MODE:
+        raise HTTPException(403, "demo conveniences are disabled (TRACESEAL_DEMO=0)")
     from demo.run_demo import fitz_make_pdf
     return CORE.publish("classified_mission_brief.pdf", fitz_make_pdf())
 
@@ -637,6 +664,7 @@ def api_recipient_dashboard(rid: str, token: str):
 @app.post("/api/tamper")
 def api_tamper(req: TamperReq):
     guard(req.token, "heal")
+    demo_required()
     net = SYSTEM.ledger
     n = max(0, min(2, req.node))
     if req.kind == "delete":
@@ -666,6 +694,7 @@ def api_node_kill(req: dict):
     """SIGKILL a ledger node PROCESS (heal perm) — the live-failure demo.
     Embedded ledgers have no processes: 409 with guidance."""
     guard(req.get("token", ""), "heal")
+    demo_required()
     net = SYSTEM.ledger
     if not getattr(net, "distributed", None):
         raise HTTPException(409, "embedded ledger has no OS processes — "
@@ -677,6 +706,7 @@ def api_node_kill(req: dict):
 def api_node_restart(req: dict):
     """Respawn a killed node process and heal it from quorum (heal perm)."""
     guard(req.get("token", ""), "heal")
+    demo_required()
     net = SYSTEM.ledger
     if not getattr(net, "distributed", None):
         raise HTTPException(409, "embedded ledger has no OS processes — "
@@ -712,6 +742,7 @@ def api_ledger_health(token: str):
 @app.post("/api/recovery/test")
 def api_recovery_test(req: dict):
     guard(req.get("token", ""), "heal")
+    demo_required()
     return CORE.recovery_test()
 
 
@@ -816,7 +847,16 @@ def api_user_file(name: str, token: str = ""):
 
 
 @app.get("/api/file/leaks/{name}")
-def api_leak_file(name: str):
+def api_leak_file(name: str, token: str = ""):
+    # leak artifacts are case evidence (§43): a token with trace or
+    # evidence_upload permission is required (UI appends it automatically).
+    if token:
+        try:
+            guard(token, "trace")
+        except HTTPException:
+            guard(token, "evidence_upload")
+    else:
+        raise HTTPException(401, "evidence download requires login")
     p = os.path.join(LEAKS_DIR, os.path.basename(name))
     if not os.path.exists(p):
         raise HTTPException(404, "no such file")

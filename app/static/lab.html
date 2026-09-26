@@ -627,7 +627,7 @@ async function leak(){
   const r = await api("/api/leak",{saved_as:saved, attack});
   log(`⚠ leaked artifact: ${r.leak}`, "r"); refresh();
 }
-function viewLeak(i){ window.open("/api/file/leaks/"+LEAKS[i].name, "_blank"); }
+function viewLeak(i){ window.open("/api/file/leaks/"+LEAKS[i].name+"?token="+encodeURIComponent(TOK), "_blank"); }
 async function trace(){
   const name = $("leakSel").value; if(!name) return;
   log("⏳ tracing — fair re-sync (25 shifts/candidate) → z vs re-derived PNs…");
