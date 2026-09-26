@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>TraceSeal — Forensic Authority</title>
+<style>
+  :root{--bg:#0a0f1c;--panel:#121a2e;--panel2:#17203a;--line:#22304f;
+        --ink:#e8eefc;--mut:#8fa3c8;--dim:#5c6f94;--cyan:#3fd0ff;
+        --green:#2fe6a0;--red:#ff5d7a;--amber:#ffc24b}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
+       color:var(--ink);font:14px/1.5 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
+  header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+    background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
+  header h1{font-size:15px;letter-spacing:.16em} header h1 b{color:var(--cyan)}
+  header .sub{color:var(--dim);font-size:10.5px}
+  nav.tabs{display:flex;gap:8px;padding:12px 22px;flex-wrap:wrap;max-width:1100px;margin:0 auto}
+  nav.tabs button{flex:1;min-width:140px}
+  main{max-width:1100px;margin:0 auto;padding:6px 22px 60px}
+  .panel{display:none} .panel.active{display:block}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+    border-radius:14px;padding:14px;margin-bottom:14px}
+  .card h2{font-size:11px;letter-spacing:.18em;color:var(--mut);text-transform:uppercase;margin-bottom:10px}
+  button{background:#16223f;color:var(--ink);border:1px solid #2c3e6b;border-radius:9px;
+    padding:8px 12px;font:inherit;font-size:12px;cursor:pointer}
+  button:hover{border-color:var(--cyan);color:var(--cyan)}
+  button.primary{background:linear-gradient(135deg,#0e4d66,#0a3450);border-color:#16657f}
+  button.danger{background:#3a1220;border-color:#7c2740}
+  input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
+    padding:8px 10px;font:inherit;font-size:12px;width:100%}
+  .row{display:flex;gap:8px;margin-top:8px} .row>*{flex:1}
+  .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:var(--mut)}
+  .kv b{color:var(--ink);font-weight:500}
+  table{width:100%;border-collapse:collapse;font-size:11px}
+  th{color:var(--dim);text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+  td{padding:4px 6px;border-bottom:1px dashed #1a2742;color:var(--mut)}
+  td b{color:var(--ink);font-weight:500}
+  .hint{color:var(--dim);font-size:11px;margin-top:8px}
+  .log{background:#080d1a;border:1px solid var(--line);border-radius:10px;padding:10px;
+    min-height:80px;max-height:240px;overflow:auto;font-size:11px;color:#9fb4da}
+  .verdict{border-radius:12px;padding:14px;text-align:center;margin:10px 0;border:1px solid #1f6f52}
+  .verdict .big{font-size:20px;font-weight:700}
+  a{color:var(--cyan)}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">⛨</div>
+  <div><h1>TRACE<b>SEAL</b> · Forensic Authority</h1>
+  <div class="sub">Identities · investigations · ledger health — <span id="meHead">not signed in</span></div></div>
+</header>
+<nav class="tabs">
+  <button onclick="showTab(1)">Officers</button>
+  <button onclick="showTab(2)">Investigations</button>
+  <button onclick="showTab(3)">Documents</button>
+  <button onclick="showTab(4)">Ledger health</button>
+</nav>
+<main>
+<div class="card">
+  <div class="row" style="align-items:center">
+    <input id="luser" value="authority_head" style="max-width:200px"/>
+    <input id="lpass" type="password" value="authority_head_pass" style="max-width:200px"/>
+    <button class="primary" onclick="login()">Sign in</button>
+  </div>
+  <div class="hint">Authority UI password opens this console only — it never unlocks escrow secrets or private keys.</div>
+</div>
+
+<section class="panel" id="p1" style="display:block">
+  <div class="card"><h2>Officers — create · renew · revoke</h2>
+    <div class="row">
+      <input id="oId" placeholder="Navy ID"/><input id="oName" placeholder="Name"/><input id="oRank" placeholder="Rank"/>
+      <button class="primary" onclick="oCreate()">Create (365d)</button>
+    </div>
+    <div class="row"><input id="oSel" placeholder="Navy ID"/>
+      <button onclick="oRenew()">Renew</button>
+      <button class="danger" onclick="oRevoke()">Revoke</button>
+      <button onclick="oList()">Refresh list</button></div>
+    <div id="oTable" class="hint">—</div>
+    <div class="hint">Then enroll cryptographic identity: use the Lab console enroll, or the officer's first login after you share their Navy ID + keystore password in person.</div>
+  </div>
+</section>
+
+<section class="panel" id="p2" style="display:none">
+  <div class="card"><h2>Investigations</h2>
+    <div class="row"><input id="cReason" placeholder="reason / incident"/><button class="primary" onclick="cCreate()">New investigation</button></div>
+    <div class="row"><select id="cSel"></select><button onclick="cRefresh()">Refresh</button></div>
+    <div class="row"><select id="leakSel"></select><button onclick="evFile()">File leak as evidence</button></div>
+    <div class="row"><input id="escReason" placeholder="escrow reason"/><button onclick="escReq()">Request escrow</button></div>
+    <div class="row"><input id="escId" placeholder="ESC-xxx"/><input id="escUser" value="authority"/><button onclick="escApprove()">Approve (need 2)</button></div>
+    <div class="row"><button class="primary" onclick="cTrace()">Run gated trace</button></div>
+    <div class="row"><button onclick="window.open('/api/case/report/json?case_id='+$('cSel').value+'&token='+encodeURIComponent(TOK))">Report JSON</button>
+      <button onclick="window.open('/api/case/report/pdf?case_id='+$('cSel').value+'&token='+encodeURIComponent(TOK))">Report PDF</button></div>
+    <div id="cOut" class="hint">—</div>
+    <div id="verdict" class="verdict" style="display:none"><div class="big" id="vBig">—</div><div id="vSmall"></div></div>
+  </div>
+</section>
+
+<section class="panel" id="p3" style="display:none">
+  <div class="card"><h2>Documents</h2><div id="docTable" class="hint">—</div></div>
+</section>
+
+<section class="panel" id="p4" style="display:none">
+  <div class="card"><h2>Ledger health — Node A · B · C</h2>
+    <div id="nodes" class="hint">—</div>
+    <div class="row"><select id="nodeSel"><option value="0">A</option><option value="1">B</option><option value="2">C</option></select>
+      <button onclick="nodeState(true)">Rejoin</button><button class="danger" onclick="nodeState(false)">Offline</button></div>
+    <div class="row"><button class="danger" onclick="nodeKill()">KILL process</button><button onclick="nodeRestart()">Restart + heal</button></div>
+    <div class="row"><button onclick="recTest()">Recovery drill</button><button onclick="cpExport()">Export checkpoint</button></div>
+    <div id="healthOut" class="hint">—</div>
+    <div class="hint"><a href="/lab">Forensic Lab (advanced console: attack matrix, raw ledger feed)</a></div>
+  </div>
+  <div class="card"><h2>Messages</h2><div class="log" id="log"></div></div>
+</section>
+</main>
+<script>
+let TOK="";
+const $=id=>document.getElementById(id);
+function showTab(n){document.querySelectorAll(".panel").forEach((p,i)=>p.style.display=i===n-1?"block":"none");}
+function log(m){const d=document.createElement("div");d.textContent=`[${new Date().toLocaleTimeString()}] ${m}`;$("log").prepend(d);}
+async function login(){
+  const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({username:$("luser").value.trim(),password:$("lpass").value})});
+  const j=await r.json();
+  if(!r.ok){log("refused: "+(j.detail||r.status));return;}
+  TOK=j.token; $("meHead").textContent=`${j.user} (${j.role})`;
+  log(`signed in as ${j.user} — ${j.role}`); oList(); docs(); health();
+}
+async function api(path,body){
+  body=Object.assign({},body||{},{token:TOK});
+  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({detail:"bad json"}));
+  if(!r.ok){log(`refused ${path}: ${j.detail||r.status}`);throw j;}
+  return j;
+}
+async function oCreate(){
+  const r=await api("/api/officers",{navy_id:$("oId").value,name:$("oName").value,rank:$("oRank").value||"—"});
+  log(`officer ${r.navy_id} created, expires ${r.expires_human}`); oList();
+}
+async function oRenew(){const id=$("oSel").value.trim();if(!id)return;
+  const r=await fetch(`/api/officers/${id}/renew`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOK,navy_id:id})}).then(r=>r.json());
+  log(`renewed ${id} → ${r.expires_human}`);oList();}
+async function oRevoke(){const id=$("oSel").value.trim();if(!id)return;
+  await fetch(`/api/officers/${id}/revoke`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOK,navy_id:id,reason:"authority decision"})});
+  log(`revoked ${id} (history kept)`);oList();}
+async function oList(){
+  const l=await fetch("/api/officers?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>({officers:[]}));
+  $("oTable").innerHTML=(l.officers||[]).map(o=>`<div class="kv"><span><b>${o.navy_id}</b> ${o.name} · ${o.rank_or_designation}</span><b>${o.computed_status} · exp ${o.expires_human}</b></div>`).join("")||"—";
+}
+async function cCreate(){
+  const r=await api("/api/case/create",{investigator:"authority",reason:$("cReason").value||"suspected leak",doc_id:null});
+  log(`case ${r.case_id} open`);cRefresh();
+}
+async function cRefresh(){
+  const l=await fetch("/api/case/list?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>({cases:[]}));
+  $("cSel").innerHTML=(l.cases||[]).map(c=>`<option value="${c.case_id}">${c.case_id} · ${c.state}</option>`).join("")||"<option value=''>—</option>";
+  const st=await fetch("/api/status").then(r=>r.json());
+  $("leakSel").innerHTML=(st.leaks||[]).map(f=>`<option>${f}</option>`).join("")||"<option value=''>—</option>";
+  const id=$("cSel").value;if(!id)return;
+  const c=await fetch(`/api/case/get?case_id=${id}&token=`+encodeURIComponent(TOK)).then(r=>r.json());
+  $("cOut").innerHTML=`<b>${c.case_id}</b> ${c.state} · evidence ${c.evidence.length} · final ${c.final_status||"—"}`;
+}
+async function evFile(){
+  const id=$("cSel").value,leak=$("leakSel").value;if(!id||!leak)return;
+  const r=await api("/api/case/evidence/from-leak",{case_id:id,leak_name:leak});
+  log(`evidence ${r.evidence_id} chained`);cRefresh();
+}
+async function escReq(){
+  const id=$("cSel").value;if(!id)return;
+  const c=await fetch(`/api/case/get?case_id=${id}&token=`+encodeURIComponent(TOK)).then(r=>r.json());
+  const r=await api("/api/escrow/request",{case_id:id,rid:"*",doc_id:c.doc_id||"*",requester:"authority",reason:$("escReason").value||"trace"});
+  $("escId").value=r.request_id;log(`escrow ${r.request_id} pending — 2 approvals needed`);cRefresh();
+}
+async function escApprove(){
+  const r=await api("/api/escrow/approve",{request_id:$("escId").value,authority_user:$("escUser").value||"authority"});
+  log(`approval → ${r.status}`);cRefresh();
+}
+async function cTrace(){
+  const id=$("cSel").value;if(!id)return;
+  const c=await fetch(`/api/case/get?case_id=${id}&token=`+encodeURIComponent(TOK)).then(r=>r.json());
+  const ev=(c.evidence||[]).slice(-1)[0];if(!ev){log("file evidence first");return;}
+  const t=await api("/api/case/trace",{case_id:id,evidence_id:ev.evidence_id,doc_id:c.doc_id||null});
+  $("verdict").style.display="block";$("vBig").textContent=t.verdict;
+  $("vSmall").textContent=t.verdict==="ATTRIBUTED"?`${(t.best||{}).recipient} · z=${(t.best||{}).z}σ`:`best z=${(t.best||{}).z}σ — no accusation`;
+  log(`trace ${t.verdict}`);cRefresh();
+}
+async function docs(){
+  const st=await fetch("/api/status").then(r=>r.json());
+  $("docTable").innerHTML=(st.doc_list||[]).map(d=>`<div class="kv"><span><b>${d.doc_id}</b> ${d.name}</span><b>sealed: ${d.wrapped.join(",")||"—"}</b></div>`).join("")||"—";
+}
+async function health(){
+  const h=await fetch("/api/ledger/health?token="+encodeURIComponent(TOK)).then(r=>r.json()).catch(()=>null);
+  if(!h)return;
+  $("nodes").innerHTML=Object.entries(h.nodes).map(([k,v])=>`<div class="kv"><span><b>${k.toUpperCase()}</b> ${v.node_id||""}</span><b>${v.online?"rows "+v.rows:"OFFLINE"} · ${v.chain_ok===true?"chain OK":v.why||""}</b></div>`).join("");
+  $("healthOut").innerHTML=`online <b>${h.online}/3</b> · ${h.write_state} · seq <b>${h.latest_seq}</b> · checkpoints <b>${h.checkpoint_sigs_ok?"VALID":"INVALID"}</b>`;
+}
+async function nodeState(on){const r=await api("/api/node/state",{node:parseInt($("nodeSel").value)||0,online:on});log(r.why);health();}
+async function nodeKill(){const r=await api("/api/node/kill",{node:parseInt($("nodeSel").value)||0});log("killed: "+r.why);health();}
+async function nodeRestart(){const r=await api("/api/node/restart",{node:parseInt($("nodeSel").value)||0});log("restart: "+r.why);health();}
+async function recTest(){const r=await api("/api/recovery/test",{});log("recovery drill: "+(r.ok?"PASS":"FAIL"));}
+async function cpExport(){const r=await api("/api/checkpoint/export",{});log("checkpoint seq "+r.sequence+" exported");}
+</script>
+</body>
+</html>

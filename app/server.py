@@ -197,6 +197,25 @@ def app_view():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
 
 
+@app.get("/officer")
+def officer_view():
+    """Officer app: login → dashboard → send/receive/decrypt (§49)."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "officer.html"))
+
+
+@app.get("/authority")
+def authority_view():
+    """Forensic Authority app: officers, investigations, documents, health (§49)."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "authority.html"))
+
+
+@app.get("/lab")
+def lab_view():
+    """Advanced forensic console (attack matrix, raw ledger feed) — the
+    engineer view behind the authority dashboard."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "lab.html"))
+
+
 @app.get("/guide")
 def guide():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "documentation.html"))

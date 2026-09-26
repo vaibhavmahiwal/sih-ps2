@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>TraceSeal — Officer</title>
+<style>
+  :root{--bg:#0a0f1c;--panel:#121a2e;--panel2:#17203a;--line:#22304f;
+        --ink:#e8eefc;--mut:#8fa3c8;--dim:#5c6f94;--cyan:#3fd0ff;
+        --green:#2fe6a0;--red:#ff5d7a;--amber:#ffc24b}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:radial-gradient(1200px 600px at 70% -10%,#14204a 0%,var(--bg) 55%);
+       color:var(--ink);font:14px/1.5 "SF Mono",ui-monospace,Menlo,Consolas,monospace;min-height:100vh}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
+  header .logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+    background:linear-gradient(135deg,#123,#2a4a7a);border:1px solid #2f4f86;color:var(--cyan);font-size:17px}
+  header h1{font-size:15px;letter-spacing:.16em} header h1 b{color:var(--cyan)}
+  header .sub{color:var(--dim);font-size:10.5px}
+  main{max-width:900px;margin:0 auto;padding:18px 22px 60px}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+    border-radius:14px;padding:14px;margin-bottom:14px}
+  .card h2{font-size:11px;letter-spacing:.18em;color:var(--mut);text-transform:uppercase;margin-bottom:10px}
+  button{background:#16223f;color:var(--ink);border:1px solid #2c3e6b;border-radius:9px;
+    padding:8px 12px;font:inherit;font-size:12px;cursor:pointer}
+  button:hover{border-color:var(--cyan);color:var(--cyan)}
+  button.primary{background:linear-gradient(135deg,#0e4d66,#0a3450);border-color:#16657f}
+  input,select{background:#0b1224;border:1px solid #26365c;border-radius:9px;color:var(--ink);
+    padding:8px 10px;font:inherit;font-size:12px;width:100%}
+  .row{display:flex;gap:8px;margin-top:8px} .row>*{flex:1}
+  .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:var(--mut)}
+  .kv b{color:var(--ink);font-weight:500}
+  .doc{border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px;background:#0d1426}
+  .hint{color:var(--dim);font-size:11px;margin-top:8px}
+  .log{background:#080d1a;border:1px solid var(--line);border-radius:10px;padding:10px;
+    min-height:80px;max-height:220px;overflow:auto;font-size:11px;color:#9fb4da}
+  a{color:var(--cyan)}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">⛨</div>
+  <div><h1>TRACE<b>SEAL</b> · Officer</h1>
+  <div class="sub">Send and receive protected documents — nothing technical required</div></div>
+</header>
+<main>
+  <div class="card" id="loginCard">
+    <h2>Officer sign-in</h2>
+    <div class="row">
+      <input id="navy" placeholder="Navy ID (e.g. B)"/>
+      <input id="pw" type="password" placeholder="password"/>
+      <button class="primary" onclick="login()">Sign in</button>
+    </div>
+    <div class="hint">Your password unlocks your sealed signing keys on this device. The server never sees it.</div>
+  </div>
+
+  <div id="app" style="display:none">
+    <div class="card">
+      <h2>My profile</h2>
+      <div id="profile" class="kv" style="display:block"></div>
+    </div>
+    <div class="card">
+      <h2>Send classified document</h2>
+      <div class="row"><input type="file" id="pdffile" accept="application/pdf"/></div>
+      <div class="row"><input id="rcpts" placeholder="recipients, e.g. B,C"/></div>
+      <div class="row"><button class="primary" onclick="sendDoc()">Encrypt &amp; send</button></div>
+      <div class="hint">One encrypted file for everybody; each recipient gets their own sealed key package.</div>
+    </div>
+    <div class="card">
+      <h2>Received documents</h2>
+      <div id="recvList" class="hint">none yet</div>
+    </div>
+    <div class="card">
+      <h2>Sent documents</h2>
+      <div id="sentList" class="hint">none yet</div>
+    </div>
+    <div class="card"><h2>Messages</h2><div class="log" id="log"></div></div>
+  </div>
+</main>
+<script>
+let TOK="";
+const $=id=>document.getElementById(id);
+function log(m){const d=document.createElement("div");d.textContent=`[${new Date().toLocaleTimeString()}] ${m}`;$("log").prepend(d);}
+async function login(){
+  const navy=$("navy").value.trim(), pw=$("pw").value;
+  if(!navy||!pw){log("enter Navy ID + password");return;}
+  const r=await fetch("/api/officer/login",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({navy_id:navy,password:pw})});
+  const j=await r.json();
+  if(!r.ok){log("sign-in refused: "+(j.detail||r.status));return;}
+  TOK=j.token; $("loginCard").style.display="none"; $("app").style.display="block";
+  log("signed in as "+j.user); profile(); refresh();
+}
+async function profile(){
+  const p=await fetch("/api/officer/profile?token="+encodeURIComponent(TOK)).then(r=>r.json());
+  $("profile").innerHTML=`<div class="kv"><span>Name</span><b>${p.name}</b></div>
+    <div class="kv"><span>Navy ID</span><b>${p.navy_id}</b></div>
+    <div class="kv"><span>Rank</span><b>${p.rank_or_designation}</b></div>
+    <div class="kv"><span>Status</span><b>${p.computed_status}</b></div>
+    <div class="kv"><span>Expires</span><b>${p.expires_human}</b></div>
+    <div class="kv"><span>Key</span><b>${p.key_id||"—"}</b></div>`;
+}
+async function refresh(){
+  const d=await fetch("/api/officer/received?token="+encodeURIComponent(TOK)).then(r=>r.json());
+  $("recvList").innerHTML=d.received.length?d.received.map(x=>
+    `<div class="doc"><b>${x.name}</b> · from ${x.from} · ${x.status}<br>
+     <button onclick="decrypt('${x.doc_id}')">Decrypt</button></div>`).join(""):"none yet";
+  $("sentList").innerHTML=d.sent.length?d.sent.map(x=>
+    `<div class="doc"><b>${x.name}</b> · to ${x.recipients} officer(s) · ${x.status}</div>`).join(""):"none yet";
+}
+async function sendDoc(){
+  const f=$("pdffile").files[0]; if(!f){log("choose a PDF first");return;}
+  const fd=new FormData(); fd.append("token",TOK); fd.append("name",f.name);
+  fd.append("recipients",$("rcpts").value); fd.append("file",f);
+  const r=await fetch("/api/officer/send",{method:"POST",body:fd});
+  const j=await r.json();
+  if(!r.ok){log("send refused: "+(j.detail||r.status));return;}
+  log(`sent ${f.name} → ${(j.sent_to||[]).join(",")||"nobody"} (${j.doc_id})`); refresh();
+}
+async function decrypt(doc){
+  log("decrypting — creating session fingerprint, signing, waiting for ledger…");
+  const r=await fetch("/api/officer/decrypt",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({token:TOK,doc_id:doc})});
+  const j=await r.json();
+  if(!r.ok){log("decrypt refused: "+(j.detail||r.status));return;}
+  log("released: "+j.saved_as+" — if this copy ever leaks, it traces back to this session.");
+  refresh();
+}
+</script>
+</body>
+</html>
