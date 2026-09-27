@@ -249,6 +249,11 @@ def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
 
 
+@app.head("/")
+def index_head():
+    return JSONResponse({})
+
+
 @app.get("/app")
 def app_view():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
@@ -374,6 +379,12 @@ def api_decrypt(req: DecryptReq):
 @app.get("/api/health")
 def api_health():
     return {"ok": True, "service": "traceseal", "ledger": SYSTEM.ledger.status()}
+
+
+@app.head("/health")
+@app.head("/api/health")
+def api_health_head():
+    return JSONResponse({})
 
 
 @app.get("/api/upload_demo")
