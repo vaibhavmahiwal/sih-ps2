@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://traceseal-api.onrender.com/api/:path*"
+    },
+    {
+      "source": "/static/:path*",
+      "destination": "/app/static/:path*"
+    },
+    { "source": "/officer", "destination": "/app/static/officer.html" },
+    { "source": "/authority", "destination": "/app/static/authority.html" },
+    { "source": "/lab", "destination": "/app/static/lab.html" },
+    { "source": "/guide", "destination": "/app/static/documentation.html" },
+    { "source": "/app", "destination": "/app/static/index.html" },
+    { "source": "/", "destination": "/app/static/index.html" }
+  ]
+}

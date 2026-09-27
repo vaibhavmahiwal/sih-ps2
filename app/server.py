@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -21,6 +22,25 @@ from app.core.audit import verify as audit_verify
 from app.core.core2 import TraceSealCore
 
 app = FastAPI(title="TraceSeal — SIH26237", version="4.0")
+
+# --- split deployment (Render API + Vercel static) ---
+# Same-origin monolith still works. When FRONTEND_URL is set (Render),
+# allow the Vercel origin. Vercel rewrites /api/* -> Render so most
+# traffic stays same-origin and never hits preflight.
+_frontend = os.environ.get("FRONTEND_URL", "").strip()
+_allow_origins = [o.strip() for o in
+                  os.environ.get("CORS_ALLOW_ORIGINS", _frontend).split(",")
+                  if o.strip()] if os.environ.get("CORS_ALLOW_ORIGINS", _frontend) else []
+if _allow_origins == ["*"]:
+    _allow_origins = ["*"]
+if _allow_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_allow_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 _LEDGER_MODE = os.environ.get("TRACESEAL_LEDGER", "embedded")
 CORE = TraceSealCore(ledger_mode=_LEDGER_MODE)
 SYSTEM = CORE.sys   # legacy direct access kept for tamper lab file serving
