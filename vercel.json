@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://traceseal-api.onrender.com/api/:path*"
+      "destination": "https://sih-ps2.onrender.com/api/:path*"
     },
     {
       "source": "/static/:path*",
