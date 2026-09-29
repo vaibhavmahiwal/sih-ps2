@@ -298,9 +298,12 @@ class Tracer:
 
     NOISE_FLOOR = 0.25   # added to every block's noise estimate (DCT units^2)
 
-    def __init__(self, ref_pages, search: int = 2):
+    def __init__(self, ref_pages, search: int = 2, page_indices=None):
+        """page_indices: the document page number of each ref page, when only
+        some pages are scored (a leak that shows pages 3 and 5 of 21)."""
         self.refs = [np.asarray(p, dtype=np.float64) for p in ref_pages]
-        self.geos = [PageGeometry(p, i) for i, p in enumerate(self.refs)]
+        self.page_indices = list(page_indices) if page_indices is not None else list(range(len(self.refs)))
+        self.geos = [PageGeometry(p, i) for p, i in zip(self.refs, self.page_indices)]
         self.search = search
         self.shifts = [(dy, dx) for dy in range(-search, search + 1)
                        for dx in range(-search, search + 1)]
@@ -393,5 +396,6 @@ class Tracer:
             "shifts_searched": len(self.shifts),
             "alignment": [list(p["shift"]) for p in preps],
             "pages": P,
+            "page_numbers": [i + 1 for i in self.page_indices],
             "scheme": SCHEME,
         }

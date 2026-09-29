@@ -302,17 +302,17 @@ def api_status():
                   for doc_id in SYSTEM.documents)
     ]
 
-    def _recent(dirpath, limit=12):
+    def _recent(dirpath, limit=12, exts=(".pdf",)):
         try:
             files = [(os.path.getmtime(os.path.join(dirpath, f)), f)
-                     for f in os.listdir(dirpath) if f.endswith(".pdf")]
+                     for f in os.listdir(dirpath) if f.lower().endswith(exts)]
         except OSError:
             return []
         files.sort(reverse=True)
         return [f for _, f in files[:limit]]
 
     st["copies"] = _recent(USERS_DIR)
-    st["leaks"] = _recent(LEAKS_DIR)
+    st["leaks"] = _recent(LEAKS_DIR, exts=(".pdf", ".png", ".jpg", ".jpeg", ".webp"))
     st["demo_mode"] = DEMO_MODE
     st["copy_ttl_seconds"] = SYSTEM.copy_ttl()
     st["audit"] = audit_verify()
@@ -415,7 +415,16 @@ def api_leak(req: LeakReq):
     src = os.path.join(USERS_DIR, os.path.basename(req.saved_as))
     if not os.path.exists(src):
         raise HTTPException(404, "no such recipient copy")
-    path = SYSTEM.simulate_leak(src, req.attack)
+    label = ""
+    if req.attack == "capture":
+        # the reader stamps the viewer's name and Navy ID; the copy's owner
+        # is the ID the saved copy is named after ({RID}_{DOC}_{session}.pdf)
+        rid = os.path.basename(req.saved_as).split("_")[0]
+        try:
+            label = f"{CORE.officers.view(rid)['name']} · {rid}"
+        except KeyError:
+            label = rid
+    path = SYSTEM.simulate_leak(src, req.attack, label)
     return {"leak": os.path.basename(path)}
 
 
@@ -470,6 +479,9 @@ def api_case_evidence(token: str = Form(...), case_id: str = Form(...),
     data = file.file.read()
     if not data:
         raise HTTPException(400, "empty evidence file")
+    from app.core.service import is_image
+    if not (data.startswith(b"%PDF-") or is_image(data)):
+        raise HTTPException(400, "evidence must be a PDF or an image (PNG, JPEG, WebP)")
     return CORE.evidence_upload(case_id, ident["user"],
                                 os.path.basename(file.filename or "evidence.pdf"), data)
 
@@ -579,11 +591,14 @@ def api_officer_send(token: str = Form(...), name: str = Form("classified.pdf"),
     """Officer SEND (§14): sender identity comes from the TOKEN, never from
     client fields (§74). One ciphertext, KEM-wrap per recipient."""
     ident = guard(token, "send")
-    data = file.file.read()
-    if data[:5] != b"%PDF-":
-        raise HTTPException(400, "only PDF documents are accepted")
+    from app.core.intake import Rejected, prepare
     try:
-        return CORE.send_document(ident["user"], name or file.filename, data,
+        # a PDF as it is, or an image placed on a one-page PDF
+        name, data = prepare(name or file.filename, file.file.read())
+    except Rejected as e:
+        raise HTTPException(400, f"cannot send this file: {e}")
+    try:
+        return CORE.send_document(ident["user"], name, data,
                                   [r for r in recipients.split(",") if r.strip()])
     except PermissionError as e:
         raise HTTPException(403, str(e))
@@ -1008,7 +1023,9 @@ def api_officer_view_page(name: str, page: int, token: str = ""):
     with fitz.open(p) as d:
         if not 0 <= page < d.page_count:
             raise HTTPException(404, "no such page")
-        png = d[page].get_pixmap(dpi=110).tobytes("png")
+        # 150 dpi = the tracer's reference grid. The reader shows it 1:1 on
+        # screen, so a screen capture keeps the mark and can be traced.
+        png = d[page].get_pixmap(dpi=150).tobytes("png")
     return Response(png, media_type="image/png",
                     headers={"Cache-Control": "no-store"})
 
@@ -1027,7 +1044,10 @@ def api_leak_file(name: str, token: str = ""):
     p = os.path.join(LEAKS_DIR, os.path.basename(name))
     if not os.path.exists(p):
         raise HTTPException(404, "no such file")
-    return FileResponse(p, media_type="application/pdf")
+    ext = os.path.splitext(p)[1].lower()
+    media = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+             ".webp": "image/webp"}.get(ext, "application/pdf")
+    return FileResponse(p, media_type=media)
 
 
 @app.get("/api/file/reports/{name}")

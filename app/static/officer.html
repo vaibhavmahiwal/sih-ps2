@@ -43,6 +43,8 @@
 
   .work{overflow:auto;min-height:0}
   .work-in{max-width:1000px;padding:34px clamp(20px,4vw,48px) 64px;display:grid;gap:24px}
+  /* an open document widens the column so a 1:1 page (1240 device px) fits on a 1080p screen */
+  .work-in:has(.reader){max-width:1440px}
   .dochead .from{color:var(--ink-3);font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .dochead h1{font-size:38px;margin:0 0 8px;overflow-wrap:anywhere}
   .dochead .from{margin-bottom:12px}
@@ -62,9 +64,11 @@
   .seal-band .data{color:var(--ink-3)}
   .seal-band .sp{flex:1}
   .pages{display:grid;gap:18px;justify-items:center;padding:22px;background:var(--shoal);border:1px solid var(--shoal-2);
-    user-select:none;-webkit-user-select:none}
-  .page{position:relative;background:#fff;box-shadow:var(--shadow-lift);max-width:100%;overflow:hidden}
-  .page img{display:block;max-width:100%;height:auto;min-height:200px;min-width:260px;background:#fff}
+    user-select:none;-webkit-user-select:none;overflow-x:auto}
+  /* pages are shown at one screen pixel per page pixel (see pin1to1), so the
+     page is wider than a narrow window and scrolls sideways instead of shrinking */
+  .page{position:relative;background:#fff;box-shadow:var(--shadow-lift);overflow:hidden}
+  .page img{display:block;max-width:none;height:auto;min-height:200px;min-width:260px;background:#fff}
   .page .veil{position:absolute;inset:0;overflow:hidden;pointer-events:none;opacity:.07;
     display:flex;flex-wrap:wrap;align-content:space-around;justify-content:space-around;transform:rotate(-24deg) scale(1.4)}
   .page .veil span{font:700 18px/1 var(--f-title);letter-spacing:.2em;white-space:nowrap;padding:22px}
@@ -403,6 +407,17 @@
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // One screen pixel per page pixel, at any zoom or display scaling: the
+  // page image is on the tracer's 150-dpi grid, so a capture of this screen
+  // still carries the mark. devicePixelRatio includes browser zoom.
+  function pin1to1(img) {
+    if (img.naturalWidth) img.style.width = img.naturalWidth / (window.devicePixelRatio || 1) + "px";
+  }
+  (function watchScale() {
+    const mq = matchMedia("(resolution: " + (window.devicePixelRatio || 1) + "dppx)");
+    mq.addEventListener("change", () => { document.querySelectorAll(".page img").forEach(pin1to1); watchScale(); }, { once: true });
+  })();
+
   async function reader(r) {
     const host = $("#readerHost");
     if (!host) return;
@@ -422,6 +437,7 @@
       const pg = document.createElement("div");
       pg.className = "page";
       pg.innerHTML = '<img alt="Page ' + (i + 1) + ' of ' + info.pages + '" loading="lazy" draggable="false"/><div class="veil" aria-hidden="true">' + veil + '</div><span class="pno">' + (i + 1) + " / " + info.pages + "</span>";
+      pg.querySelector("img").addEventListener("load", (e) => pin1to1(e.currentTarget));
       pg.querySelector("img").src = "/api/officer/view/" + encodeURIComponent(r.saved_as) + "/" + i + ".png?token=" + encodeURIComponent(S.tok);
       pg.addEventListener("contextmenu", (e) => e.preventDefault());
       pages.appendChild(pg);
@@ -439,10 +455,10 @@
   // ---------------------------------------------------------------- dispatch
   function dispatch(w) {
     const dir = S.dir;
-    w.innerHTML = '<div class="dochead"><h1>New dispatch</h1><div class="from">Seal a PDF for other officers. Each recipient gets their own sealed key.</div></div>' +
+    w.innerHTML = '<div class="dochead"><h1>New dispatch</h1><div class="from">Seal a document for other officers. Each recipient gets their own sealed key.</div></div>' +
       '<form class="panel panel-b" id="sendForm" style="display:grid;gap:22px" novalidate>' +
-      '<label class="drop" id="drop"><input type="file" id="file" accept="application/pdf" class="sr-only"/>' + icon("upload") +
-      '<b id="dropT">Choose a PDF or drop it here</b><small id="dropS">Only PDF documents are accepted</small></label>' +
+      '<label class="drop" id="drop"><input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/webp" class="sr-only"/>' + icon("upload") +
+      '<b id="dropT">Choose a PDF or an image, or drop it here</b><small id="dropS">PDF (up to 40 pages), PNG, JPEG or WebP. An image is sent as a one-page document.</small></label>' +
       '<div class="field"><span>Recipients</span>' +
       (dir.length
         ? '<input class="input" id="q" placeholder="Filter by name, rank or Navy ID" autocomplete="off"/><div class="who-list" id="who">' +
@@ -480,7 +496,7 @@
       e.preventDefault();
       const f = file.files[0], to = chosen();
       $("#sendErr").textContent = "";
-      if (!f) { $("#sendErr").textContent = "Choose a PDF to send."; return; }
+      if (!f) { $("#sendErr").textContent = "Choose a document to send."; return; }
       if (!to.length) { $("#sendErr").textContent = "Choose at least one recipient."; return; }
       const fd = new FormData();
       fd.append("token", S.tok); fd.append("name", f.name); fd.append("recipients", to.join(",")); fd.append("file", f);

@@ -20,6 +20,7 @@ from dilithium_py.ml_dsa import ML_DSA_65
 from kyber_py.ml_kem import ML_KEM_768
 
 from . import audit
+from .storelock import serialized
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 KEYSTORE = os.path.join(ROOT, "storage", "keystore.json")
@@ -96,6 +97,7 @@ def has_sealed_keys(rid: str) -> bool:
 
 
 # ------------------------------------------------------------------ lifecycle
+@serialized
 class KeyRegistry:
     """Per-recipient key history with explicit lifecycle states.
 

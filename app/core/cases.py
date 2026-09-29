@@ -18,6 +18,7 @@ import time
 import fitz
 
 from . import audit
+from .storelock import serialized
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CASES_FILE = os.path.join(ROOT, "storage", "cases.json")
@@ -28,6 +29,7 @@ STATES = ("OPEN", "INVESTIGATING", "ESCROW_PENDING", "ESCROW_APPROVED",
           "TRACING", "ATTRIBUTED", "UNATTRIBUTED", "DISPUTED", "CLOSED")
 
 
+@serialized
 class CaseManager:
     def __init__(self, ledger, salt: bytes, path: str = None):
         self.ledger = ledger

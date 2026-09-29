@@ -467,6 +467,8 @@ class TraceSealCore:
             t = self.sys.trace_leak(f.read(), doc_id, case_id=case_id, release=release)
         if first_run:
             self.escrow_board.mark_released(req_id)  # consume once; repeats re-verify sigs
+        t["evidence_id"] = evidence_id
+        t["evidence_file"] = ev["original_filename"]
         proof = dict(t.get("proof_chain", {}))
         proof["station"] = self._station_record(t)
         self.cases.attach_trace(case_id, t, proof,
@@ -572,8 +574,8 @@ class TraceSealCore:
             raise KeyError("no documents enrolled")
         refs = [_load_ref(os.path.join(self.sys.docs_dir, f"{did}.ref.{i}.png"))
                 for i in range(meta["pages"])]
-        from .service import _load_leak
-        leak_pages = [_load_leak(data, r, i) for i, r in enumerate(refs)]
+        from .service import leak_pages_full
+        leak_pages = leak_pages_full(data, refs)
         tracer = Tracer(refs)
         # per-page diffs at shift (0,0) for the best candidate
         candidates = {}

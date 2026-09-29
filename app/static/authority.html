@@ -8,6 +8,13 @@
 <link rel="stylesheet" href="/static/ts/chart.css"/>
 <style>
   .app{display:grid;grid-template-rows:60px 1fr;height:100vh}
+  .drop{display:grid;place-items:center;gap:6px;text-align:center;padding:28px 20px;border:2px dashed var(--rule-2);
+    border-radius:var(--r);background:#fff;cursor:pointer;transition:border-color .15s,background .15s}
+  .drop:hover,.drop.over{border-color:var(--magenta);background:var(--magenta-wash)}
+  .drop .i{width:28px;height:28px;color:var(--magenta)}
+  .drop b{font-size:16px}
+  .drop small{color:var(--ink-3)}
+  .drop.busy{pointer-events:none;opacity:.7}
   .body{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:0}
   .rail{border-right:1.5px solid var(--ink);background:var(--paper-2);display:flex;flex-direction:column;padding:14px 10px;gap:2px}
   .rail button{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;border:0;border-radius:var(--r);background:transparent;
@@ -435,9 +442,11 @@
       return;
     }
     let c, esc_;
+    // inert while switching, so a fast click can never act on the previous case
+    host.style.pointerEvents = "none"; host.style.opacity = ".5";
     try {
       [c, esc_] = await Promise.all([TS.get("/api/case/get", { case_id: S.caseId, token: S.tok }), TS.get("/api/escrow/list", { token: S.tok })]);
-    } catch (e) { host.innerHTML = '<div class="panel empty"><h3>Could not load this investigation</h3><p>' + esc(e.message) + "</p></div>"; return; }
+    } catch (e) { host.style.pointerEvents = ""; host.style.opacity = ""; host.innerHTML = '<div class="panel empty"><h3>Could not load this investigation</h3><p>' + esc(e.message) + "</p></div>"; return; }
     await loadStatus();
     const reqs = (esc_.requests || []).filter((r) => r.case_id === c.case_id).sort((a, b) => (b.created || 0) - (a.created || 0));
     // an approved request governs the case; otherwise show the newest open one
@@ -464,25 +473,29 @@
       escrowHTML(req, hasEv, closed) + "</div></section>" +
       // --- leg 3: trace
       '<section class="' + legCls(traced, approved && !traced) + '"><span class="pt">' + icon("trace") + '</span><div class="card"><header><h3>Trace</h3>' +
-      (approved && hasEv && !closed ? '<button class="btn ' + (traced ? "" : "primary") + '" id="traceBtn">' + icon("trace") + (traced ? "Trace again" : "Run trace") + "</button>" : "") + "</header>" +
+      (approved && hasEv && !closed ? '<span style="display:flex;gap:8px;align-items:center">' + ((c.evidence || []).length > 1 ? '<select class="input" id="evPick" aria-label="Evidence to trace" style="width:auto">' +
+        (c.evidence || []).slice().reverse().map((e) => "<option value=\"" + esc(e.evidence_id) + "\">" + esc(e.evidence_id + " · " + e.original_filename) + "</option>").join("") + "</select>" : "") +
+        '<button class="btn ' + (traced ? "" : "primary") + '" id="traceBtn">' + icon("trace") + (traced ? "Trace again" : "Run trace") + "</button></span>" : "") + "</header>" +
       '<div id="traceOut">' + (traced ? TS.soundings(c.trace) : '<p class="muted">Every candidate session is re-derived from escrow and the ledger and scored with the same shift search. Scores are plotted against the 6σ safety contour.</p>') + "</div></div></section>" +
       // --- leg 4: verdict
       '<section class="' + legCls(closed, traced && !closed) + '"><span class="pt">' + icon("scale") + '</span><div class="card"><header><h3>Verdict and report</h3></header>' +
       (traced ? verdictHTML(c) : '<p class="muted">The verdict appears after the trace: ATTRIBUTED only beyond 6σ with a 2σ margin and a valid proof chain; otherwise UNATTRIBUTED.</p>') +
       "</div></section></div>";
 
+    host.style.pointerEvents = ""; host.style.opacity = "";
     wireEvidence(c); wireEscrow(c, req); wireTrace(c); wireVerdict(c);
   }
 
   function evidenceTools() {
     const leaks = (S.status && S.status.leaks) || [];
     const copies = (S.status && S.status.copies) || [];
-    return '<div class="tabs2" role="tablist"><button role="tab" aria-selected="true" data-t="found">Surfaced copies</button><button role="tab" aria-selected="false" data-t="upload">Upload a file</button>' +
+    return '<div class="tabs2" role="tablist"><button role="tab" aria-selected="true" data-t="upload">File the leaked copy</button><button role="tab" aria-selected="false" data-t="found">Copies on this station</button>' +
       (S.demo ? '<button role="tab" aria-selected="false" data-t="sim">Simulate a leak (demo)</button>' : "") + "</div>" +
-      '<div data-p="found" class="row">' + (leaks.length ? '<label class="field"><span>Leaked copy on this machine</span><select class="input" id="leakSel">' + leaks.map((f) => "<option>" + esc(f) + "</option>").join("") + '</select></label><button class="btn primary" id="fileLeak">' + icon("plus") + "File as evidence</button>" : '<p class="muted">No surfaced copies yet.' + (S.demo ? " Use Simulate a leak to create one from a released copy." : "") + "</p>") + "</div>" +
-      '<div data-p="upload" class="row" hidden><label class="field"><span>Leaked PDF</span><input class="input" type="file" id="evFile" accept="application/pdf" style="padding-top:8px"/></label><button class="btn primary" id="upEv">' + icon("upload") + "Upload and file</button></div>" +
+      '<div data-p="found" class="row" hidden>' + (leaks.length ? '<label class="field"><span>Leaked copy on this machine</span><select class="input" id="leakSel">' + leaks.map((f) => "<option>" + esc(f) + "</option>").join("") + '</select></label><button class="btn primary" id="fileLeak">' + icon("plus") + "File as evidence</button>" : '<p class="muted">No surfaced copies yet.' + (S.demo ? " Use Simulate a leak to create one from a released copy." : "") + "</p>") + "</div>" +
+      '<div data-p="upload"><label class="drop" id="evDrop"><input type="file" id="evFile" multiple accept="application/pdf,image/png,image/jpeg,image/webp" class="sr-only"/>' + icon("upload") +
+      '<b id="evDropT">Drop the leaked file here, or choose files</b><small>PDF, PNG, JPEG or WebP. Several at once. A screenshot on the clipboard: press Ctrl+V.</small></label></div>' +
       (S.demo ? '<div data-p="sim" class="row" hidden>' + (copies.length ? '<label class="field"><span>Released copy</span><select class="input" id="copySel">' + copies.map((f) => "<option>" + esc(f) + "</option>").join("") + '</select></label>' +
-        '<label class="field" style="max-width:220px"><span>How it leaked</span><select class="input" id="atkSel"><option value="jpeg30">Recompressed (JPEG 30)</option><option value="jpeg60">Recompressed (JPEG 60)</option><option value="crop50">Cropped to half</option><option value="crop30">Cropped to a third</option><option value="clean">Forwarded unchanged</option><option value="shift">Shifted scan</option><option value="screenshot">Screenshot</option></select></label>' +
+        '<label class="field" style="max-width:220px"><span>How it leaked</span><select class="input" id="atkSel"><option value="capture">Screen capture of the reader</option><option value="jpeg30">Recompressed (JPEG 30)</option><option value="jpeg60">Recompressed (JPEG 60)</option><option value="crop50">Cropped to half</option><option value="crop30">Cropped to a third</option><option value="clean">Forwarded unchanged</option><option value="shift">Shifted scan</option><option value="screenshot">Screenshot shrunk to half size</option></select></label>' +
         '<button class="btn" id="simLeak">' + icon("alert") + "Create leaked copy</button>" : '<p class="muted">No released copies exist. An officer must open a document first.</p>') + "</div>" : "");
   }
   function wireEvidence(c) {
@@ -495,16 +508,13 @@
       try { const r = await TS.post("/api/case/evidence/from-leak", auth({ case_id: c.case_id, leak_name: $("#leakSel").value })); TS.toast(r.evidence_id + " filed and hashed", "ok"); await loadCases(); caseList(); caseWork(); }
       catch (e) { fail(e); }
     }));
-    const up = $("#upEv");
-    if (up) up.addEventListener("click", () => {
-      const f = $("#evFile").files[0];
-      if (!f) { TS.toast("Choose the leaked PDF first.", "bad"); return; }
-      const fd = new FormData(); fd.append("token", S.tok); fd.append("case_id", c.case_id); fd.append("file", f);
-      TS.busy(up, async () => {
-        try { const r = await TS.form("/api/case/evidence", fd); TS.toast(r.evidence_id + " filed and hashed", "ok"); await loadCases(); caseList(); caseWork(); }
-        catch (e) { fail(e); }
-      });
-    });
+    const drop = $("#evDrop"), fin = $("#evFile");
+    if (drop) {
+      fin.addEventListener("change", () => { const f = [...fin.files]; fin.value = ""; fileEvidence(c.case_id, f); });
+      ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+      ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+      drop.addEventListener("drop", (e) => fileEvidence(c.case_id, [...e.dataTransfer.files]));
+    }
     const sim = $("#simLeak");
     if (sim) sim.addEventListener("click", () => TS.busy(sim, async () => {
       try {
@@ -515,6 +525,37 @@
       } catch (e) { fail(e); }
     }));
   }
+
+  // File leaked copies as evidence: each is hashed on arrival and opens its
+  // own chain of custody. Used by the drop zone, the file picker and paste.
+  const EVIDENCE_TYPES = /^(application\/pdf|image\/(png|jpeg|webp))$/;
+  async function fileEvidence(caseId, files) {
+    const ok = files.filter((f) => EVIDENCE_TYPES.test(f.type));
+    if (ok.length < files.length) TS.toast((files.length - ok.length) + " file(s) skipped: only PDF, PNG, JPEG or WebP can be filed.", "bad");
+    if (!ok.length) return;
+    const drop = $("#evDrop"), t = $("#evDropT");
+    if (drop) drop.classList.add("busy");
+    if (t) t.textContent = "Filing " + ok.length + (ok.length > 1 ? " files" : " file") + " and hashing…";
+    let filed = 0;
+    for (const f of ok) {
+      const fd = new FormData(); fd.append("token", S.tok); fd.append("case_id", caseId); fd.append("file", f, f.name);
+      try { const r = await TS.form("/api/case/evidence", fd); filed++; TS.toast(f.name + " filed as " + r.evidence_id, "ok"); }
+      catch (e) { fail(e); }
+    }
+    if (drop) drop.classList.remove("busy");
+    if (filed) { await loadCases(); caseList(); caseWork(); }
+    else if (t) t.textContent = "Drop the leaked file here, or choose files";
+  }
+  // Ctrl+V anywhere in an open investigation files a copied screenshot or file
+  document.addEventListener("paste", (e) => {
+    if (S.v !== "cases" || !S.caseId || !$("#evDrop")) return;
+    const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+    if (!files.length) return;
+    e.preventDefault();
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+    fileEvidence(S.caseId, files.map((f) => f.name && !/^image\.(png|jpe?g|webp)$/i.test(f.name) ? f
+      : new File([f], "pasted-" + stamp + "." + (f.type.split("/")[1] || "png").replace("jpeg", "jpg"), { type: f.type })));
+  });
 
   function escrowHTML(req, hasEv, closed) {
     if (!req) {
@@ -575,7 +616,8 @@
     if (!b) return;
     b.addEventListener("click", () => TS.busy(b, async () => {
       $("#traceOut").innerHTML = '<div class="scan">Re-deriving every candidate\'s mark from escrow and the ledger, scoring each against the leaked copy…</div>';
-      const ev = (c.evidence || []).slice(-1)[0];
+      const pick = $("#evPick");
+      const ev = (pick && (c.evidence || []).find((e) => e.evidence_id === pick.value)) || (c.evidence || []).slice(-1)[0];
       try {
         const t = await TS.post("/api/case/trace", auth({ case_id: c.case_id, evidence_id: ev.evidence_id, doc_id: c.doc_id || null }));
         TS.toast("Trace complete: " + t.verdict, t.verdict === "VERIFICATION_FAILED" ? "bad" : "ok");
@@ -608,11 +650,23 @@
       "<div><b>" + (t.threshold || 6) + "σ</b><small>safety contour</small></div><div><b>" + margin + "</b><small>" + (single ? "no other candidate opened it" : "margin over runner-up") + "</small></div>" +
       "<div><b>" + (t.null_max_abs_z != null ? t.null_max_abs_z.toFixed(1) + "σ" : "—") + "</b><small>noise ceiling</small></div>" +
       "<div><b>" + (t.pages || "—") + "</b><small>pages scored</small></div></div></div>" +
+      capture(t) +
       (v === "ATTRIBUTED" ? '<p class="concl">A cryptographically verified association between the watermark in the leaked copy and the decryption event signed by ' + esc(id.name || best.recipient) + "'s own key. It is evidence for a board of inquiry, not physical proof against a person.</p>" : "") +
       (rows ? '<div class="proof">' + rows + "</div>" : "") +
       '<div style="display:flex;gap:10px;flex-wrap:wrap"><a class="btn" target="_blank" rel="noopener" href="/api/case/report/pdf?case_id=' + encodeURIComponent(c.case_id) + "&token=" + encodeURIComponent(S.tok) + '">' + icon("download") + "Report PDF</a>" +
       '<a class="btn" target="_blank" rel="noopener" href="/api/case/report/json?case_id=' + encodeURIComponent(c.case_id) + "&token=" + encodeURIComponent(S.tok) + '">' + icon("download") + "Evidence bundle (JSON)</a>" +
       (closed ? "" : '<span style="flex:1"></span><button class="btn ghost" id="dispute">Mark disputed</button><button class="btn" id="closeC">' + icon("check") + "Close investigation</button>") + "</div>";
+  }
+  // an image leak: where the page was found inside the capture
+  function capture(t) {
+    const g = t.capture_geometry;
+    const src = t.evidence_id ? '<p class="muted">Traced evidence: <span class="data">' + esc(t.evidence_id) + "</span> · " + esc(t.evidence_file || "") + ".</p>" : "";
+    if (!g || !g.placements || !g.placements.length) return src;
+    const p = g.placements[0];
+    const pages = g.pages.map((i) => i + 1).join(g.pages.length > 1 ? " or " : "");
+    const sc = Math.round(p.scale[0] * 100);
+    return src + '<p class="muted">Image evidence: found page ' + esc(pages) + " inside the capture at " + sc + "% of the reader's size, " +
+      Math.round(p.coverage * 100) + "% of the page visible" + (g.pages.length > 1 ? " (these pages look the same where the capture shows them, so both were scored)" : "") + ".</p>";
   }
   // proof-chain readings in plain words; the raw value stays in the tooltip and the JSON bundle
   function plain(k, v, ok) {
@@ -620,8 +674,8 @@
     if (k === "attestation_signature") return ok ? "Valid: the opening was signed with this officer's registered key" : "Invalid: the signature does not match the registered key";
     if (k === "pn_commitment") return ok ? "The recovered mark matches the commitment recorded at opening" : v;
     if (k === "chain") return (m = /\((\d+) rows\)/.exec(v)) && ok ? "Intact across all " + m[1] + " entries" : ok ? "Intact" : v;
-    if (k === "station_receipt") return (m = /(\d)\/(\d) station/.exec(v)) && ok ? "Time-stamped and co-signed by " + m[1] + " of " + m[2] + " station keys" : v;
-    if (k === "checkpoint") return (m = /sigs=(\d)/.exec(v)) && ok ? "Inside a checkpoint signed by " + m[1] + " authorities" : ok ? "Inside a signed checkpoint" : "Not covered by a signed checkpoint";
+    if (k === "station_receipt") return (m = /(\d) of (\d) ledger nodes/.exec(v)) && ok ? "Time-stamped and co-signed by " + m[1] + " of " + m[2] + " ledger nodes" : v;
+    if (k === "checkpoint") return (m = /sigs=(\d)/.exec(v)) && ok ? "Inside a Merkle checkpoint signed by " + m[1] + " ledger nodes" : ok ? "Inside a signed checkpoint" : "Not covered by a signed checkpoint";
     if (k === "escrow_releases") return ok ? "Key material released under two approvals, recorded on the ledger" : v;
     return v;
   }

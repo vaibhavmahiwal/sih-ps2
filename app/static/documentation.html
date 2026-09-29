@@ -1,874 +1,311 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TraceSeal Documentation</title><style>
-:root{--bg:#080d18;--bg2:#0d1424;--panel:#111b30;--panel2:#16223b;--line:#263654;--ink:#eaf1ff;--mut:#9fb0cf;--dim:#6e81a8;--cyan:#4bd8ff;--green:#39e6a4;--amber:#ffd05a;--red:#ff6985;--violet:#a88bff;--max:1240px}
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(1000px 500px at 70% -5%,#142751 0%,var(--bg) 60%);color:var(--ink);font:15px/1.7 Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}.wrap{max-width:var(--max);margin:0 auto;padding:28px 24px 80px}.hero{background:linear-gradient(160deg,#11243d,#10192d 65%,#0d1424);border:1px solid var(--line);border-radius:20px;padding:38px 36px;box-shadow:0 18px 60px rgba(0,0,0,.35);margin-bottom:22px}.hero .eyebrow{letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);font-size:12px;font-weight:700}.hero h1{font-size:42px;line-height:1.08;margin:10px 0 14px}.hero p{color:var(--mut);max-width:900px}.badge{display:inline-block;border:1px solid #2b5570;background:#0a2230;color:var(--cyan);border-radius:999px;padding:5px 10px;font-size:12px;margin:6px 6px 0 0}.layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:22px;align-items:start}.toc{position:sticky;top:18px;background:rgba(13,20,36,.88);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;padding:16px}.toc h3{margin:0 0 10px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}.toc a{display:block;color:#c2d1ec;font-size:14px;font-weight:500;line-height:1.7;padding:4px 0}.toc a:hover{color:var(--cyan)}main{min-width:0}.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:16px;padding:24px;margin-bottom:18px;box-shadow:0 10px 35px rgba(0,0,0,.25)}h2{font-size:27px;line-height:1.2;margin:0 0 14px}h3{font-size:20px;margin:26px 0 8px}h4{font-size:16px;margin:18px 0 6px;color:var(--mut)}p{color:var(--mut)}li{color:var(--mut)}strong{color:var(--ink)}blockquote{border-left:3px solid var(--cyan);margin:16px 0;padding:10px 16px;background:#0c1627;color:var(--mut)}code{background:#0a1222;border:1px solid #1d2a44;border-radius:5px;padding:2px 5px;color:#dfe9ff;font-size:.92em}pre{background:#060b14;border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;color:#cfe0ff;box-shadow:inset 0 0 30px rgba(0,0,0,.18)}pre code{background:none;border:0;padding:0;color:inherit;line-height:1.55}table{width:100%;border-collapse:collapse;margin:12px 0 18px;display:block;overflow:auto}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:#d8e5ff;background:#0b1426}td{color:var(--mut)}hr{border:0;border-top:1px solid var(--line);margin:28px 0}.section{scroll-margin-top:20px}.footer{color:var(--dim);font-size:12px;padding-top:18px}.topbar{display:flex;gap:10px;align-items:center;margin-bottom:16px}.topbar a{color:var(--cyan);font-size:13px;text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:6px 16px;background:rgba(75,216,255,.07)}.topbar a:hover{background:rgba(75,216,255,.15)}@media(max-width:900px){.layout{grid-template-columns:1fr}.toc{position:static}.hero h1{font-size:32px}}
-</style></head><body><div class="wrap"><div class="topbar"><a href="/">&#8592; Back to TraceSeal</a></div><section class="hero"><div class="eyebrow">TraceSeal · Technical Documentation</div><h1>Post-Quantum Leak Attribution &amp; Decryption Provenance</h1><p>Implementation guide for the current TraceSeal repository. Designed for a new developer, evaluator, or operator who wants to understand what the system does, how the modules connect, how to run it, and where the prototype's security boundaries are.</p><span class="badge">SIH 2026 · SIH26237</span><span class="badge">Air-gapped prototype</span><span class="badge">ML-KEM-768</span><span class="badge">ML-DSA-65</span><span class="badge">DCT watermarking</span></section><div class="layout"><div class="toc"><h3>On this page</h3><a href="#section-0">1. What is TraceSeal?</a><a href="#section-1">2. Current implementation at a glance</a><a href="#section-2">Requirements</a><a href="#section-3">Setup</a><a href="#section-4">Run the end-to-end demo</a><a href="#section-5">Run the command center</a><a href="#section-6">Step 1 — Enroll recipients</a><a href="#section-7">10.1 Rendering</a><a href="#section-8">10.2 Content-bearing blocks</a><a href="#section-9">10.3 Coefficient-pair marking</a><a href="#section-10">10.4 Density-dependent strength</a><a href="#section-11">10.5 Exact-grid PDF construction</a><a href="#section-12">Render gate</a><a href="#section-13">13.1 Three local nodes</a><a href="#section-14">13.2 Row hash chain</a><a href="#section-15">13.3 Quorum append</a><a href="#section-16">13.4 Merkle checkpoints</a><a href="#section-17">13.5 Tamper lab</a><a href="#section-18">14.1 Fair re-synchronization</a><a href="#section-19">14.2 Null distribution</a><a href="#section-20">14.3 Attribution rule</a><a href="#section-21">Health</a><a href="#section-22">Enrollment</a><a href="#section-23">Upload</a><a href="#section-24">Demo PDF</a><a href="#section-25">Distribution</a><a href="#section-26">Decryption</a><a href="#section-27">Leak simulation</a><a href="#section-28">Trace</a><a href="#section-29">Checkpoint</a><a href="#section-30">Tamper lab</a><a href="#section-31">Heal</a><a href="#section-32">Status</a><a href="#section-33">Ledger rows</a><a href="#section-34">Artifact download</a></div><main><h1>TraceSeal Documentation</h1>
-<p><strong>Post-Quantum Leak Attribution &amp; Decryption Provenance</strong><br />
-SIH 2026 · SIH26237 · Ministry of Defence</p>
-<blockquote>
-<p>A technical guide to the implementation in the current TraceSeal repository.</p>
-</blockquote>
-<hr />
-<h2 id="section-0" class="section">1. What is TraceSeal?</h2>
-<p>TraceSeal is an air-gapped prototype for distributing a single encrypted document to multiple recipients while making every decrypted copy <strong>forensically distinct</strong>.</p>
-<p>The key idea is:</p>
-<pre><code class="language-text">One encrypted document
-        ↓
-Recipient-specific key delivery
-        ↓
-Recipient decrypts
-        ↓
-Fresh session fingerprint is generated
-        ↓
-Fingerprint is embedded invisibly into rendered pages
-        ↓
-Recipient signs the decryption event
-        ↓
-3-node tamper-evident ledger records it
-        ↓
-If a copy leaks:
-    extract watermark
-        ↓
-    rank enrolled sessions
-        ↓
-    require statistical evidence
-        ↓
-    verify signature + ledger proof
-        ↓
-    ATTRIBUTED or UNATTRIBUTED
-</code></pre>
-<p>The prototype combines five major capabilities:</p>
-<ol>
-<li><strong>Post-quantum envelope encryption</strong> using ML-KEM-768 and AES-256-GCM.</li>
-<li><strong>Per-recipient, per-session invisible watermarking</strong> using a DCT coefficient-pair scheme.</li>
-<li><strong>Non-repudiable decryption attestations</strong> using ML-DSA-65.</li>
-<li><strong>Tamper-evident replicated ledger</strong> using SHA3-256 chains, Merkle checkpoints and 2-of-3 authority signatures.</li>
-<li><strong>Forensic tracing</strong> with fair re-synchronization, statistical thresholds and a deliberate UNATTRIBUTED outcome for weak evidence.</li>
-</ol>
-<hr />
-<h2 id="section-1" class="section">2. Current implementation at a glance</h2>
-<h3>Runtime stack</h3>
-<p>| Component | Current implementation |
-|---|---|
-| Language | Python |
-| API server | FastAPI + Uvicorn |
-| PQ key encapsulation | <code>kyber-py</code> · ML-KEM-768 |
-| PQ signatures | <code>dilithium-py</code> · ML-DSA-65 |
-| Content encryption | PyCryptodome · AES-256-GCM |
-| PDF rendering | PyMuPDF (<code>fitz</code>) |
-| Image processing | Pillow + NumPy |
-| Watermark | Custom DCT coefficient-pair implementation |
-| Ledger | 3 replicated local node stores + SHA3-256 chain + Merkle checkpoints |
-| UI | Self-contained HTML/CSS/JavaScript; no CDN |
-| Network model | Local/air-gapped prototype |</p>
-<h3>Important implementation note</h3>
-<p>The architecture document describes the ledger conceptually as an append-only SQLite ledger, while the current repository code actually persists each replica to <strong>JSON files</strong> (<code>node0.json</code>, <code>node1.json</code>, <code>node2.json</code>). The runtime behavior described in this document follows the <strong>current source code</strong>. The cryptographic chain, Merkle verification, quorum logic and tamper lab are implemented in Python; SQLite is not used by the uploaded runtime.</p>
-<hr />
-<h1>3. System architecture</h1>
-<pre><code class="language-text">                         ┌─────────────────────────┐
-                         │     SENDER / AUTHORITY  │
-                         │                         │
-                         │ SHA-256 document hash  │
-                         │ AES-256-GCM encryption │
-                         │ ML-KEM distribution    │
-                         │ escrow preparation     │
-                         └────────────┬────────────┘
-                                      │
-                         one ciphertext + per-user wraps
-                                      │
-                         ─────── AIR-GAP / LOCAL ───────
-                                      │
-             ┌────────────────────────┴────────────────────────┐
-             │                                                 │
-             ▼                                                 ▼
-     ┌──────────────────┐                           ┌──────────────────┐
-     │ RECIPIENT CLIENT │                           │ 3-NODE LEDGER    │
-     │                  │                           │                  │
-     │ ML-KEM decaps    │                           │ quorum append    │
-     │ AES decrypt      │                           │ SHA3 chain       │
-     │ session ID       │                           │ Merkle checkpoints│
-     │ HKDF fingerprint │                           │ 2-of-3 signatures│
-     │ DCT watermark    │                           │ tamper detection  │
-     │ ML-DSA sign      │                           │ quorum heal       │
-     │ render gate      │                           └─────────┬────────┘
-     └─────────┬────────┘                                     │
-               │                                              │
-               └───────────────────┬──────────────────────────┘
-                                   │
-                                   ▼
-                           ┌──────────────┐
-                           │ FORENSIC     │
-                           │ TRACER       │
-                           │              │
-                           │ extract DCT  │
-                           │ fair ±2 px   │
-                           │ score z      │
-                           │ threshold    │
-                           │ verify proof │
-                           └──────────────┘
-</code></pre>
-<hr />
-<h1>4. Repository structure</h1>
-<pre><code class="language-text">blockchain_ledger-review/
-│
-├── README.md
-├── ARCHITECTURE_V3.1.md
-├── requirements.txt
-│
-├── app/
-│   ├── __init__.py
-│   ├── server.py                 # FastAPI API + static UI
-│   │
-│   ├── core/
-│   │   ├── crypto.py             # ML-KEM, ML-DSA, AES-GCM, HKDF, escrow
-│   │   ├── ledger.py             # replicated ledger + hash chain + Merkle
-│   │   ├── service.py            # full orchestration / business logic
-│   │   └── watermark.py          # DCT watermark + tracer
-│   │
-│   └── static/
-│       └── index.html            # self-contained command center
-│
-├── demo/
-│   ├── run_demo.py               # headless acceptance flow
-│   ├── walkthrough.py             # narrated API walkthrough
-│   └── api_smoke.py              # API smoke test
-│
-└── storage/                      # generated at runtime
-    ├── authority.json
-    ├── docs/
-    ├── users/
-    └── leaks/
-        └── ledger/
-</code></pre>
-<p>The uploaded repository contains the demo and core runtime listed above. The README also references additional <code>bench_*.py</code> evidence scripts; those scripts are <strong>not present in the uploaded source tree</strong>, so this guide does not claim they are currently runnable from this archive.</p>
-<hr />
-<h1>5. Installation and startup</h1>
-<h2 id="section-2" class="section">Requirements</h2>
-<p>The repository declares:</p>
-<pre><code class="language-text">fastapi&gt;=0.110
-uvicorn&gt;=0.29
-python-multipart&gt;=0.0.9
-pydantic&gt;=2.6
-dilithium-py==1.4.0
-kyber-py==1.2.0
-pycryptodome&gt;=3.20
-PyMuPDF&gt;=1.24
-numpy&gt;=1.26
-Pillow&gt;=10.3
-</code></pre>
-<h2 id="section-3" class="section">Setup</h2>
-<pre><code class="language-bash">python -m venv .venv
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>TraceSeal Walkthrough</title>
+<link rel="icon" href="data:,"/>
+<link rel="stylesheet" href="/static/ts/chart.css"/>
+<style>
+  .layout{display:grid;grid-template-columns:250px minmax(0,1fr);max-width:1240px;margin:0 auto}
+  .toc{position:sticky;top:60px;align-self:start;height:calc(100vh - 60px);overflow:auto;padding:28px 18px 28px 24px;border-right:1px solid var(--rule)}
+  .toc b{display:block;font:600 12px/1 var(--f-title);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);margin:0 0 12px}
+  .toc a{display:block;padding:6px 10px;border-radius:var(--r);color:var(--ink-2);text-decoration:none;font-size:14.5px}
+  .toc a:hover{background:var(--paper-2);color:var(--ink)}
+  .toc a.sub{padding-left:22px;font-size:13.5px;color:var(--ink-3)}
+  .doc{padding:34px clamp(20px,4vw,56px) 80px;min-width:0}
+  .doc section{margin-bottom:56px}
+  .doc h2{font-size:30px;margin:0 0 12px;padding-bottom:10px;border-bottom:1.5px solid var(--ink)}
+  .doc h3{font-size:21px;margin:26px 0 8px}
+  .doc p,.doc li{font-size:16px;line-height:1.6;color:var(--ink-2);max-width:74ch}
+  .doc p+p{margin-top:10px}
+  .doc ul,.doc ol{padding-left:22px;display:grid;gap:6px;margin:8px 0}
+  .doc code{font-family:var(--f-data);font-size:.88em;background:var(--paper-2);padding:1px 6px;border-radius:3px;color:var(--ink)}
+  pre{font-family:var(--f-data);font-size:13.5px;line-height:1.55;background:var(--ink);color:#DDE4EA;padding:14px 16px;border-radius:var(--r);overflow:auto;margin:10px 0;white-space:pre}
+  pre .c{color:#8FA0AE}
 
-# Linux / macOS
-./.venv/bin/pip install -r requirements.txt
+  .cover{position:relative;min-height:360px;display:grid;place-items:center;overflow:hidden;margin-bottom:40px}
+  .cover svg.chartart{position:absolute;inset:6px;width:calc(100% - 12px);height:calc(100% - 12px)}
+  .cover .cartouche{position:relative;z-index:1;max-width:560px;box-shadow:none}
+  .cover .cartouche .t{font-size:44px}
 
-# Windows PowerShell
+  table.cred td:first-child{font-weight:600;color:var(--ink)}
+  table.cred td .data{color:var(--ink)}
+  .note{border:1.5px solid var(--magenta);border-radius:var(--r);padding:14px 16px;margin:14px 0;background:#fff}
+  .note b{color:var(--magenta);font:700 13px/1 var(--f-title);letter-spacing:.2em;text-transform:uppercase;display:block;margin-bottom:6px}
+  .note p{margin:0}
+
+  /* the demo as a plotted track: each step is a buoy on the route */
+  .track{position:relative;display:grid;gap:34px;margin-top:18px}
+  .track::before{content:"";position:absolute;left:21px;top:10px;bottom:10px;border-left:2px dashed var(--magenta)}
+  .step{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr);gap:18px}
+  .step .buoy{width:44px;height:44px;border-radius:50%;background:var(--magenta);color:#fff;display:grid;place-items:center;font:600 17px/1 var(--f-title);position:relative;z-index:1}
+  .step h3{margin:6px 0 10px}
+  .step figure{margin:10px 0 12px;border:1px solid var(--rule);border-radius:var(--r);overflow:hidden;background:#fff;box-shadow:var(--shadow)}
+  .step figure img{display:block;width:100%;height:auto}
+  .step figure.narrow{max-width:760px}
+  .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:6px}
+  .grid3>div{border-top:2px solid var(--ink);padding-top:8px}
+  .grid3 b{display:block;font:600 12px/1 var(--f-title);letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3);margin-bottom:6px}
+  .grid3 p,.grid3 li{font-size:15px}
+  .grid3 .say{font-style:italic;color:var(--magenta)}
+  .grid3 ol{padding-left:18px}
+
+  .qa dt{font-weight:600;color:var(--ink);margin-top:14px;font-size:16px}
+  .qa dd{margin:4px 0 0;color:var(--ink-2);max-width:74ch}
+  .printbar{display:flex;gap:10px}
+
+  .doc .panel{overflow-x:auto}
+  .printtoc{display:none}
+  @media (max-width:1000px){.layout{grid-template-columns:minmax(0,1fr)}.toc{display:none}.grid3{grid-template-columns:1fr}}
+  @media (max-width:560px){.cover .cartouche .t{font-size:32px}.doc h2{font-size:25px}.step{grid-template-columns:34px minmax(0,1fr);gap:12px}
+    .step .buoy{width:34px;height:34px;font-size:15px}.track::before{left:16px}.printbar .btn{padding:0 10px}}
+
+  @page{size:A4;margin:16mm 14mm 18mm}
+  @media print{
+    .topbar,.toc,.printbar{display:none!important}
+    .layout{display:block;max-width:none}
+    .doc{padding:0}
+    body{background:#fff;font-size:12pt}
+    .cover{min-height:250mm;margin:0;page-break-after:always}
+    .doc section{page-break-before:always;margin:0}
+    .doc section.keep{page-break-before:avoid}
+    .step{break-inside:avoid;page-break-inside:avoid}
+    .step figure{box-shadow:none}
+    .track::before{display:none}
+    pre{white-space:pre-wrap}
+    a{color:inherit;text-decoration:none}
+    .grid3{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:12px}
+    .grid3 p,.grid3 li{font-size:10.5pt}
+    .step figure{max-width:none}
+    .step figure.narrow{max-width:150mm}
+    .printtoc{display:block;margin-top:14mm;position:relative;z-index:1;background:var(--paper);border:1.5px solid var(--ink);padding:10px 16px;max-width:560px}
+    .printtoc b{font:700 11pt/1 var(--f-title);letter-spacing:.2em;text-transform:uppercase}
+    .printtoc ol{margin:8px 0 0 18px;display:grid;gap:3px;font-size:11pt;color:var(--ink-2)}
+    .cover{flex-direction:column;display:flex;align-items:center;justify-content:center}
+    pre{font-size:9pt;line-height:1.4;padding:8px 12px;margin:6px 0}
+    .doc h3{margin:14px 0 6px}
+    .doc p,.doc li{font-size:10.5pt;line-height:1.5}
+    table.t{font-size:9.5pt}
+    table.t td{padding:6px 8px}
+    table.t th{padding:7px 8px}
+    .note{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span id="mk"></span><b>TRACESEAL</b><span>Walkthrough</span></a>
+  <div class="spacer"></div>
+  <div class="printbar"><button class="btn sm" onclick="window.print()" id="pdfBtn"></button></div>
+</header>
+
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <b>Contents</b>
+  <a href="#start">Before you start</a>
+  <a href="#credentials">Sign-in credentials</a>
+  <a href="#demo">The demo, step by step</a>
+  <a class="sub" href="#s1">Overview</a>
+  <a class="sub" href="#s2">Authority and officers</a>
+  <a class="sub" href="#s4">Officer A sends</a>
+  <a class="sub" href="#s6">Officer B opens</a>
+  <a class="sub" href="#s9">The leak investigation</a>
+  <a class="sub" href="#s12">Honest negative</a>
+  <a class="sub" href="#s13">Ledger and Lab</a>
+  <a href="#qa">If a judge asks</a>
+  <a href="#trouble">Troubleshooting</a>
+  <a href="#production">Before real use</a>
+  <a href="#reference">Technical reference</a>
+</nav>
+
+<main class="doc">
+  <div class="cover neat" id="cover">
+    <div class="cartouche">
+      <div style="display:flex;align-items:center;justify-content:center;gap:12px"><span id="mk2"></span><span class="t">TraceSeal</span></div>
+      <div class="s">Walkthrough and operating guide</div>
+      <hr/>
+      <div class="n">SIH 2026 · SIH26237 · every sign-in, every click, what each screen proves</div>
+    </div>
+    <div class="printtoc"><b>Contents</b><ol>
+      <li>Before you start: install, start, seed</li><li>Sign-in credentials</li><li>The demo, step by step (15 steps)</li>
+      <li>If a judge asks</li><li>Troubleshooting</li><li>Before real use</li><li>Technical reference</li></ol></div>
+  </div>
+
+  <section id="start" class="keep">
+    <h2>Before you start</h2>
+    <p>Everything runs on one machine with no network. Install once, then start the station and seed the demo cast.</p>
+    <h3>1. Install (once)</h3>
+<pre><span class="c"># Windows (PowerShell)</span>
+python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-</code></pre>
-<h2 id="section-4" class="section">Run the end-to-end demo</h2>
-<pre><code class="language-bash">./.venv/bin/python demo/run_demo.py
-</code></pre>
-<p>On Windows:</p>
-<pre><code class="language-powershell">.venv\Scripts\python demo\run_demo.py
-</code></pre>
-<h2 id="section-5" class="section">Run the command center</h2>
-<pre><code class="language-bash">./.venv/bin/python -m uvicorn app.server:app --port 8000
-</code></pre>
-<p>Then open:</p>
-<pre><code class="language-text">http://127.0.0.1:8000
-</code></pre>
-<h3>Important</h3>
-<p>The current development environment used for repository inspection did not have the PQ libraries installed, so the acceptance demo was <strong>not executed during preparation of this documentation</strong>. The code and its declared dependencies were inspected directly.</p>
-<hr />
-<h1>6. End-to-end workflow</h1>
-<h2 id="section-6" class="section">Step 1 — Enroll recipients</h2>
-<p>The authority generates two keypairs for each recipient:</p>
-<ul>
-<li>ML-DSA-65 signing keypair</li>
-<li>ML-KEM-768 key encapsulation keypair</li>
-</ul>
-<p>The public keys are registered in the authority registry. The current prototype also writes the recipient private keys to:</p>
-<pre><code class="language-text">storage/users/&lt;RID&gt;.json
-</code></pre>
-<p>The registry keeps the recipient's public keys and status:</p>
-<pre><code class="language-text">recipient_id
-pk
-ek
-status
-</code></pre>
-<p>A re-enrollment rotates the keys and drops stale document wraps for that recipient.</p>
-<hr />
-<h1>7. Publishing a document</h1>
-<p>When a PDF is uploaded:</p>
-<pre><code class="language-text">PDF
- ↓
-SHA-256(doc)
- ↓
-random 32-byte DEK
- ↓
-AES-256-GCM(doc, DEK)
-</code></pre>
-<p>The ciphertext is shared by all recipients.</p>
-<p>The DEK is additionally sealed at rest under an authority ML-KEM key so the <code>.dek</code> file does not contain the raw DEK in the current path.</p>
-<p>Clean reference renders are also generated at 150 DPI and saved per page. These reference images define the geometry used by the watermark engine and tracer.</p>
-<p>Conceptually:</p>
-<pre><code class="language-text">classified.pdf
-    │
-    ├── doc_hash
-    ├── encrypted ciphertext (.ct)
-    ├── sealed DEK envelope (.dek)
-    └── clean reference pages (.ref.N.png)
-</code></pre>
-<p>A <code>publish</code> event is added to the ledger.</p>
-<hr />
-<h1>8. Distribution to a recipient</h1>
-<p>The document is encrypted only once.</p>
-<p>For recipient <code>B</code>:</p>
-<pre><code class="language-text">recipient B public ML-KEM key
-          │
-          ▼
-ML-KEM-768 encapsulation
-          │
-          ├── ciphertext ct_B
-          └── shared secret ss_B
-                       │
-                       ▼
-        HKDF(ss_B, doc_hash || &quot;dek-wrap&quot;)
-                       │
-                       ▼
-                  DEK wrapper
-</code></pre>
-<p>Recipient B receives enough material to reconstruct the DEK after ML-KEM decapsulation.</p>
-<p>The authority also places escrow material into a <strong>2-of-3 Shamir scheme</strong> so the forensic tracer can later reconstruct the required per-recipient KEM secret under an authorization path.</p>
-<p>Distribution is logged as a ledger event.</p>
-<hr />
-<h1>9. Per-recipient, per-session watermarking</h1>
-<p>This is the core forensic distinction.</p>
-<p>Every decryption creates a new random 128-bit session identifier:</p>
-<pre><code class="language-python">session_id = secrets.token_bytes(16)
-</code></pre>
-<p>The watermark pattern is derived from the recipient's KEM shared secret:</p>
-<pre><code class="language-text">PN = HKDF-SHA256(
-        ss_i,
-        doc_hash || session_id,
-        32 bytes
-     )
-</code></pre>
-<p>This gives:</p>
-<pre><code class="language-text">B + session 1  → PN_1
-B + session 2  → PN_2
-C + session 1  → PN_3
-</code></pre>
-<p>The actual watermark pattern is <strong>not stored</strong> as the durable forensic record. A SHA-256 commitment is stored instead:</p>
-<pre><code class="language-text">PN_commit = SHA-256(PN || deployment_salt)
-</code></pre>
-<p>The ledger stores the session ID and commitment along with the attestation event.</p>
-<h3>Why this matters</h3>
-<p>If a recipient decrypts the same document twice, the system does not give them the same fingerprint. This is what provides session-level provenance.</p>
-<h3>Why the tracer can recover it</h3>
-<p>The tracer does not invert the commitment. Instead, it obtains the required <code>ss_i</code> through the controlled escrow path, derives the PN again using the session ID and document hash, and checks that the new PN produces the same commitment recorded at attestation time.</p>
-<p>Every escrow release is itself logged as an <code>escrow_audit</code> event.</p>
-<hr />
-<h1>10. Watermark engine</h1>
-<p>The watermark engine is implemented in <code>app/core/watermark.py</code>.</p>
-<h2 id="section-7" class="section">10.1 Rendering</h2>
-<p>The input PDF page is rendered to grayscale at 150 DPI and cropped to a multiple of 8 pixels in both dimensions.</p>
-<pre><code class="language-text">PDF page
-  ↓
-PyMuPDF render @ 150 DPI
-  ↓
-grayscale image
-  ↓
-8×8 DCT block grid
-</code></pre>
-<h2 id="section-8" class="section">10.2 Content-bearing blocks</h2>
-<p>The engine computes variance for each 8×8 block and marks only blocks whose variance is above:</p>
-<pre><code class="language-text">VAR_THRESHOLD = 25
-</code></pre>
-<p>This avoids spending watermark capacity on very flat blocks.</p>
-<h2 id="section-9" class="section">10.3 Coefficient-pair marking</h2>
-<p>A set of mid-frequency DCT coefficient pairs is used, for example:</p>
-<pre><code class="language-text">(2,3) ↔ (3,2)
-(3,3) ↔ (3,3)
-(1,4) ↔ (4,1)
-...
-</code></pre>
-<p>The PN bits become ±1 signs, and the selected coefficient pairs are adjusted using an <strong>additive Koch-Zhao-style variant</strong>.</p>
-<h2 id="section-10" class="section">10.4 Density-dependent strength</h2>
-<p>The implementation selects the embedding strength based on the amount of usable content:</p>
-<pre><code class="language-text">cells/page &gt;= 3000  → alpha = 10
-cells/page &lt;  3000  → alpha = 24
-</code></pre>
-<p>The chosen operating point and reason are returned in watermark statistics.</p>
-<h2 id="section-11" class="section">10.5 Exact-grid PDF construction</h2>
-<p>After watermarking, the raster page is inserted into a new PDF page whose physical dimensions correspond exactly to the raster pixel grid at the same DPI.</p>
-<p>This is intentional. A fractional scaling step when the PDF is later rendered can destroy the DCT geometry and dramatically reduce detector correlation.</p>
-<h3>Important trade-off</h3>
-<p>The marked output is effectively raster-backed. Text selection and original vector structure can be lost on watermarked pages. This is an inherent trade-off of the current pixel-domain implementation.</p>
-<hr />
-<h1>11. Attestation and render gate</h1>
-<p>After the document has been decrypted and watermarked in memory, the recipient signs a fixed-width binary payload.</p>
-<p>Current payload layout:</p>
-<pre><code class="language-text">32 bytes  doc_hash
-16 bytes  session_id
-32 bytes  PN_commit
- 8 bytes  client timestamp (u64)
- 2 bytes  version (u16)
---------------------------------
-90 bytes total
-</code></pre>
-<p>The payload is signed using the recipient's ML-DSA-65 private key.</p>
-<p>No JSON serialization is used inside the signed payload itself.</p>
-<h2 id="section-12" class="section">Render gate</h2>
-<p>The system then appends the attestation to the ledger.</p>
-<pre><code class="language-text">attestation
-    ↓
-ledger.append()
-    ↓
-quorum ACK?
-   /    \
- NO      YES
- ↓          ↓
-REFUSE      station receipt
-RENDER      ↓
-            save/release marked PDF
-</code></pre>
-<p>So the current recipient-facing implementation only writes the watermarked PDF to the recipient storage after the ledger returns a quorum ACK.</p>
-<p>This specifically addresses the &quot;decrypt successfully but withhold the attestation&quot; scenario in the trusted-client threat model.</p>
-<hr />
-<h1>12. Station receipt and trusted time</h1>
-<p>The recipient's <code>client_ts</code> is treated as a reference claim, not the authoritative time.</p>
-<p>After a successful attestation append, the service creates a station receipt binding:</p>
-<pre><code class="language-text">doc_hash
-session_id
-PN_commit
-ledger append timestamp
-sequence number
-</code></pre>
-<p>The receipt is signed by the first two authority signing keys in the current prototype.</p>
-<p>This gives the trace report a stronger timestamp anchor than trusting the recipient's system clock.</p>
-<hr />
-<h1>13. The replicated ledger</h1>
-<p>The ledger is implemented by <code>app/core/ledger.py</code>.</p>
-<h2 id="section-13" class="section">13.1 Three local nodes</h2>
-<p>There are three replicas:</p>
-<pre><code class="language-text">node0
-node1
-node2
-</code></pre>
-<p>Each maintains its own rows and checkpoints.</p>
-<p>The current code persists each node as a JSON file:</p>
-<pre><code class="language-text">storage/ledger/node0.json
-storage/ledger/node1.json
-storage/ledger/node2.json
-</code></pre>
-<h2 id="section-14" class="section">13.2 Row hash chain</h2>
-<p>Each row contains fields such as:</p>
-<pre><code class="language-text">seq
- timestamp
-prev_h
-payload_hash
-type
-payload
-h
-</code></pre>
-<p>The row hash is derived using SHA3-256 over the sequence number, timestamp, previous hash, payload hash and event type.</p>
-<p>A verifier walks the chain from the genesis value:</p>
-<pre><code class="language-text">00...00
-   ↓
-row 1 hash
-   ↓
-row 2 hash
-   ↓
-row 3 hash
-   ↓
-...
-</code></pre>
-<p>Any edit, deletion or reorder operation breaks verification.</p>
-<h2 id="section-15" class="section">13.3 Quorum append</h2>
-<p>The network requires:</p>
-<pre><code class="language-text">QUORUM = 2 of 3
-</code></pre>
-<p>A row must be accepted by at least two live replicas.</p>
-<h2 id="section-16" class="section">13.4 Merkle checkpoints</h2>
-<p>The ledger can seal a checkpoint using a Merkle root over a prefix of the chain.</p>
-<p>The checkpoint is signed by two authority signing keys.</p>
-<p>A forged checkpoint using only one legitimate authority key and a rogue signature is rejected because verification requires two valid registered authority signatures.</p>
-<h2 id="section-17" class="section">13.5 Tamper lab</h2>
-<p>The runtime includes attacks for:</p>
-<ul>
-<li>deleting a row</li>
-<li>editing a payload</li>
-<li>reordering rows</li>
-<li>truncating the tail</li>
-<li>forging a checkpoint</li>
-</ul>
-<p>A healthy node can be used to rebuild a corrupted node.</p>
-<p>This is presented as a demonstration of distributed tamper detection and recovery rather than as a full production consensus system.</p>
-<hr />
-<h1>14. The forensic tracer</h1>
-<p>The tracer is implemented in <code>app/core/watermark.py</code> and orchestrated by <code>app/core/service.py</code>.</p>
-<p>The high-level pipeline is:</p>
-<pre><code class="language-text">leaked PDF
-   ↓
-render using reference geometry
-   ↓
-optional alignment / re-sync search
-   ↓
-DCT coefficient differences
-   ↓
-score every enrolled recipient-session PN
-   ↓
-convert score to z-score using wrong-PN nulls
-   ↓
-threshold + runner-up margin
-   ↓
-ATTRIBUTED or UNATTRIBUTED
-   ↓
-cryptographic proof verification
-</code></pre>
-<h2 id="section-18" class="section">14.1 Fair re-synchronization</h2>
-<p>The tracer searches every candidate over the same local shift grid.</p>
-<p>With the default search radius of ±2 pixels:</p>
-<pre><code class="language-text">5 × 5 = 25 shifts
-</code></pre>
-<p>The same search is applied to every candidate PN, so one candidate does not get a special alignment advantage.</p>
-<h2 id="section-19" class="section">14.2 Null distribution</h2>
-<p>The current tracer generates deterministic random 256-bit null PNs and computes their scores against the leaked page.</p>
-<p>These null measurements provide the local mean and standard deviation used to convert candidate scores to z-scores.</p>
-<h2 id="section-20" class="section">14.3 Attribution rule</h2>
-<p>A candidate is accepted only when both conditions hold:</p>
-<pre><code class="language-text">z &gt;= 6σ
-AND
-(top z - runner-up z) &gt;= 2σ
-</code></pre>
-<p>Otherwise:</p>
-<pre><code class="language-text">UNATTRIBUTED
-</code></pre>
-<p>This is an important safety feature: the system is designed to refuse attribution on weak or ambiguous evidence.</p>
-<hr />
-<h1>15. Trace proof chain</h1>
-<p>A successful attributed trace is more than a watermark match.</p>
-<p>The service checks and reports evidence such as:</p>
-<pre><code class="language-text">1. watermark correlation / z-score
-2. PN commitment matches the ledger session record
-3. recipient ML-DSA signature verifies
-4. ledger chain verifies
-5. station receipt verifies
-6. checkpoint / Merkle coverage exists
-7. escrow release was authorized and audited
-</code></pre>
-<p>The resulting response contains a <code>proof_chain</code> object that the UI displays.</p>
-<p>This is what turns a statistical watermark match into a cryptographically supported attribution record.</p>
-<hr />
-<h1>16. Leak simulation modes</h1>
-<p>The current command center can create several controlled leak artifacts from a released watermarked copy:</p>
-<p>| Mode | Purpose |
-|---|---|
-| <code>jpeg30</code> | Aggressive JPEG recompression |
-| <code>jpeg60</code> | Moderate JPEG recompression |
-| <code>screenshot</code> | Downscale + blur + rescale screenshot proxy |
-| <code>shift</code> | Simulated pixel displacement |
-| <code>clean</code> | No additional transformation |</p>
-<p>These are prototype attack simulations. They are not equivalent to every possible real-world screenshot, camera capture, print-scan or geometric transform.</p>
-<hr />
-<h1>17. What the current threat model covers</h1>
-<h3>Supported / demonstrated</h3>
-<ul>
-<li>forwarding / re-saving of digital copies</li>
-<li>JPEG recompression</li>
-<li>small pixel shifts within the tracer's search model</li>
-<li>administrator modification of a ledger node</li>
-<li>row deletion</li>
-<li>row reordering</li>
-<li>tail truncation</li>
-<li>forged checkpoint attempts</li>
-<li>recipient denial of a signed attestation</li>
-<li>false-match rejection through a statistical threshold</li>
-</ul>
-<h3>Explicit limitations</h3>
-<h4>Trusted client</h4>
-<p>The prototype assumes the recipient client/viewer is trusted. A modified client could bypass client-side watermark insertion or capture plaintext before the intended rendering path. Production hardening is expected to move this into a native/hardware-backed controlled viewer.</p>
-<h4>Revocation is not retroactive access control</h4>
-<p>Revoking a recipient prevents future eligibility and future distribution, but it cannot un-issue ciphertext already delivered to that recipient.</p>
-<h4>Collusion</h4>
-<p>Two or more recipients can compare copies and learn information about the watermark structure. The prototype is not a full collusion-resistant fingerprinting system. Tardos-style codes are a production roadmap item.</p>
-<h4>Screenshots / physical capture</h4>
-<p>Heavily rescaled screenshot and physical capture channels are intentionally conservative: the prototype prefers <code>UNATTRIBUTED</code> to a weak accusation. Full affine/screenshot recovery and print-scan support are production roadmap work.</p>
-<h4>Authority collusion</h4>
-<p>A 2-of-3 threshold permits two colluding authority parties to reconstruct escrowed material. The production roadmap raises this to a stronger M-of-N/HSM policy.</p>
-<h4>Prototype topology</h4>
-<p>The three ledger replicas, escrow state and authority keys are hosted by the same local prototype process/machine. The cryptographic checks are implemented, but production deployment would physically separate these trust domains.</p>
-<hr />
-<h1>18. API reference</h1>
-<p>The FastAPI server exposes the following main routes.</p>
-<h2 id="section-21" class="section">Health</h2>
-<pre><code class="language-http">GET /health
-GET /api/health
-</code></pre>
-<p>Returns a basic service status and ledger node state.</p>
-<h2 id="section-22" class="section">Enrollment</h2>
-<pre><code class="language-http">POST /api/enroll
-Content-Type: application/json
 
-{&quot;rid&quot;:&quot;B&quot;}
-</code></pre>
-<p>Creates or replaces recipient ML-DSA and ML-KEM keys.</p>
-<h2 id="section-23" class="section">Upload</h2>
-<pre><code class="language-http">POST /api/upload
-</code></pre>
-<p>Multipart PDF upload. The current route accepts PDF files only.</p>
-<h2 id="section-24" class="section">Demo PDF</h2>
-<pre><code class="language-http">GET  /api/upload_demo
-POST /api/upload_demo
-</code></pre>
-<p>Creates the built-in classified demonstration brief.</p>
-<h2 id="section-25" class="section">Distribution</h2>
-<pre><code class="language-http">POST /api/distribute
+<span class="c"># macOS / Linux</span>
+python3 -m venv .venv
+./.venv/bin/pip install -r requirements.txt</pre>
+    <h3>2. Start the station</h3>
+<pre><span class="c"># Windows (PowerShell): UTF-8 mode is required on Windows</span>
+$env:PYTHONUTF8=1; .venv\Scripts\python -m uvicorn app.server:app --host 127.0.0.1 --port 8000
 
-{&quot;doc_id&quot;:&quot;DOC-...&quot;,&quot;rid&quot;:&quot;B&quot;}
-</code></pre>
-<p>Creates the per-recipient ML-KEM envelope and escrow state.</p>
-<h2 id="section-26" class="section">Decryption</h2>
-<pre><code class="language-http">POST /api/decrypt
+<span class="c"># macOS / Linux</span>
+./.venv/bin/python -m uvicorn app.server:app --host 127.0.0.1 --port 8000
 
-{&quot;doc_id&quot;:&quot;DOC-...&quot;,&quot;rid&quot;:&quot;B&quot;}
-</code></pre>
-<p>Performs decapsulation, AES-GCM decryption, watermarking, attestation, ledger ACK and output release.</p>
-<h2 id="section-27" class="section">Leak simulation</h2>
-<pre><code class="language-http">POST /api/leak
+<span class="c"># optional: three real ledger processes (enables "Kill process" on the Ledger screen)</span>
+TRACESEAL_LEDGER=distributed ./.venv/bin/python -m uvicorn app.server:app --port 8000</pre>
+    <p>Open <code>http://127.0.0.1:8000</code>. The live strip on the overview must show three lit ledger nodes and <em>verified</em>.</p>
+    <h3>3. Seed the demo cast (in a second terminal, while the station runs)</h3>
+<pre><span class="c"># Windows</span>
+$env:PYTHONUTF8=1; .venv\Scripts\python demo\seed_demo.py 8000
+<span class="c"># macOS / Linux</span>
+./.venv/bin/python demo/seed_demo.py 8000</pre>
+    <p>This creates three officers and issues their keys with the passwords below. It is safe to run again. It also writes the sample document for the send step to <code>demo/out/Op_Sagar_Kavach_brief.pdf</code>.</p>
+    <div class="note"><b>Fresh start</b><p>To reset everything, stop the station and delete the <code>storage/</code> folder, then start and seed again. Released keys live only in memory, so after any restart officers sign in again and custodians approve again.</p></div>
+  </section>
 
-{&quot;saved_as&quot;:&quot;B_DOC-..._1234abcd.pdf&quot;,&quot;attack&quot;:&quot;jpeg30&quot;}
-</code></pre>
-<p>Creates a controlled leaked artifact.</p>
-<h2 id="section-28" class="section">Trace</h2>
-<pre><code class="language-http">POST /api/trace
+  <section id="credentials">
+    <h2>Sign-in credentials</h2>
+    <p>Development credentials, created on first boot or by the seed script. Change them under <em>My password</em> (Authority console) or <em>Change password</em> (Officer station) before any real use. Changing a custodian's password also re-seals their escrow key.</p>
+    <div class="panel" style="margin-top:14px">
+      <table class="t cred">
+        <thead><tr><th>Where</th><th>Sign in with</th><th>Password</th><th>What it is for</th></tr></thead>
+        <tbody>
+          <tr><td>Forensic Authority console <span class="data muted">/authority</span></td><td class="data">authority_head</td><td class="data">authority_head_pass</td><td>Officers, investigations, documents, ledger. Escrow custodian AUT2.</td></tr>
+          <tr><td>Second custodian</td><td class="data">authority</td><td class="data">authority_pass</td><td>Typed into the second approval slot of an investigation. Custodian AUT1.</td></tr>
+          <tr><td>System owner</td><td class="data">admin</td><td class="data">admin_pass</td><td>Forensic Lab, all permissions. Custodian AUT3.</td></tr>
+          <tr><td>Officer station <span class="data muted">/officer</span></td><td class="data">IN04471</td><td class="data">anchor-4471</td><td>Arjun Mehta, Lieutenant Commander. Sends the brief.</td></tr>
+          <tr><td>Officer station</td><td class="data">IN05102</td><td class="data">anchor-5102</td><td>Kavya Iyer, Lieutenant. Receives and opens it; the traced leaker.</td></tr>
+          <tr><td>Officer station</td><td class="data">IN03318</td><td class="data">anchor-3318</td><td>Rohan Das, Commander. Second recipient.</td></tr>
+          <tr><td>Forensic Lab, other roles</td><td class="data">investigator · auditor · recipient_b</td><td class="data">username_pass</td><td>Least-privilege roles, to show a refusal (e.g. an auditor cannot trace).</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:12px">Officer passwords are keystore passwords: they unlock the officer's own sealed signing keys. Officers created during the demo get the password the Authority types when issuing their keys.</p>
+  </section>
 
-{&quot;leak_name&quot;:&quot;...pdf&quot;,&quot;doc_id&quot;:&quot;DOC-...&quot;}
-</code></pre>
-<p>Runs forensic extraction and returns the attribution plus proof chain.</p>
-<h2 id="section-29" class="section">Checkpoint</h2>
-<pre><code class="language-http">POST /api/checkpoint
-</code></pre>
-<p>Creates a fresh signed Merkle checkpoint.</p>
-<h2 id="section-30" class="section">Tamper lab</h2>
-<pre><code class="language-http">POST /api/tamper
+  <section id="demo">
+    <h2>The demo, step by step</h2>
+    <p>About ten minutes. Use three browser windows side by side, or one window with three tabs: Authority, Officer A, Officer B.</p>
+    <div class="track" id="track"></div>
+  </section>
 
-{&quot;kind&quot;:&quot;delete&quot;,&quot;node&quot;:0,&quot;row&quot;:10}
-</code></pre>
-<p>Supported kinds include <code>delete</code>, <code>edit</code>, <code>reorder</code>, <code>truncate</code>, and <code>forged_checkpoint</code>.</p>
-<h2 id="section-31" class="section">Heal</h2>
-<pre><code class="language-http">POST /api/heal
+  <section id="qa">
+    <h2>If a judge asks</h2>
+    <dl class="qa">
+      <dt>Can the server just decrypt everything?</dt>
+      <dd>Officer private keys exist on disk only sealed under the officer's password, and are unlocked only by their sign-in. Escrowed secrets are split three ways, each share sealed to a different custodian's password; any trace needs two of them to type their passwords. In this demo all trust domains share one machine; production moves each onto its own device or HSM.</dd>
+      <dt>What if a ledger node is tampered with?</dt>
+      <dd>The tampered node falls out of the majority and is flagged DIVERGED; writes continue on the other two; heal rebuilds it only from the chain two nodes agree on. Checkpoints are signed by the nodes' own keys, each after recomputing the Merkle root over its own rows.</dd>
+      <dt>Can the watermark be removed?</dt>
+      <dd>The pattern never repeats and sits in secret coefficient positions, so reading it from one copy is at chance level; a copy survives recompression and cropping. Heavy blind processing can defeat it on dense text pages at visible quality cost, and two recipients comparing copies is a known limit (collusion-resistant codes are roadmap).</dd>
+      <dt>What about screenshots or phone photos?</dt>
+      <dd>A screenshot of the reader is traced: pages are shown one screen pixel per page pixel, and the tracer finds the page, and the document, inside the capture, even partly scrolled, sent as JPEG, or on a 125% display. A page extracted into its own PDF is found the same way. Even a crop showing only a few lines of text is traced; a clip with no text carries no mark, because plain background is never altered. A capture shrunk well below the reader's size, and a phone photo of the screen, come back UNATTRIBUTED. The system never guesses: a name needs a score beyond 6σ with a 2σ margin and a valid proof chain.</dd>
+      <dt>Is this proof that the officer leaked it?</dt>
+      <dd>It is a cryptographically verified association between the leaked copy's watermark and a decryption signed with that officer's key: evidence for a board of inquiry, not physical proof against a person.</dd>
+    </dl>
+  </section>
 
-{&quot;node&quot;:0}
-</code></pre>
-<p>Rebuilds the selected replica from a healthy donor.</p>
-<h2 id="section-32" class="section">Status</h2>
-<pre><code class="language-http">GET /api/status
-</code></pre>
-<p>Returns ledger status, verification status, enrolled recipients, documents and recent generated artifacts.</p>
-<h2 id="section-33" class="section">Ledger rows</h2>
-<pre><code class="language-http">GET /api/rows?limit=60
-</code></pre>
-<p>Returns recent ledger rows plus node verification status.</p>
-<h2 id="section-34" class="section">Artifact download</h2>
-<pre><code class="language-http">GET /api/file/users/{name}?token=...
-GET /api/file/leaks/{name}?token=...
-</code></pre>
-<p>Serves generated recipient copies and leak artifacts. Both require a login token: recipient copies additionally enforce the document export policy; leak artifacts (case evidence) require trace or evidence-upload permission.</p>
-<hr />
-<h1>19. Frontend command center</h1>
-<p>The UI is a single self-contained HTML page at:</p>
-<pre><code class="language-text">app/static/index.html
-</code></pre>
-<p>The intended operator workflow is:</p>
-<pre><code class="language-text">1. Enroll
-2. Upload or load demo brief
-3. Distribute to recipient(s)
-4. Decrypt + watermark
-5. Create leaked artifact
-6. RUN TRACE
-7. Inspect proof chain
-8. Attack the ledger
-9. Heal a corrupted node
-10. Verify final state
-</code></pre>
-<p>The UI also exposes a live ledger feed, node status, verification state and ranked forensic candidates.</p>
-<p>No CDN is required by the current page, so it is suitable for an isolated demonstration environment.</p>
-<hr />
-<h1>20. Storage model</h1>
-<p>The current application creates a <code>storage/</code> directory at runtime.</p>
-<pre><code class="language-text">storage/
-├── authority.json
-│   ├── authority ML-DSA keys
-│   ├── authority ML-KEM key
-│   ├── recipient registry
-│   └── escrow state
-│
-├── docs/
-│   ├── index.json
-│   ├── sessions.json
-│   ├── dek_seals.json
-│   ├── DOC-XXXXXX.ct
-│   ├── DOC-XXXXXX.dek
-│   └── DOC-XXXXXX.ref.N.png
-│
-├── users/
-│   ├── A.json
-│   ├── B.json
-│   ├── C.json
-│   └── B_DOC-XXXXXX_session.pdf
-│
-├── leaks/
-│   └── ...generated leak artifacts...
-│
-└── ledger/
-    ├── node0.json
-    ├── node1.json
-    └── node2.json
-</code></pre>
-<h3>Prototype security warning</h3>
-<p>The current prototype stores recipient and authority private key material in local JSON state. File permissions are tightened for <code>authority.json</code>, but this is <strong>not equivalent to HSM-backed key custody</strong>. Treat the runtime storage directory as sensitive and disposable demo state.</p>
-<hr />
-<h1>21. Why the design uses both statistical and cryptographic evidence</h1>
-<p>The watermark detector answers:</p>
-<blockquote>
-<p>&quot;Which enrolled fingerprint best matches the leaked content?&quot;</p>
-</blockquote>
-<p>The cryptographic proof layer answers:</p>
-<blockquote>
-<p>&quot;Can we connect that fingerprint to a real recorded decryption event and verify that the event was signed by the enrolled recipient key?&quot;</p>
-</blockquote>
-<p>The ledger layer answers:</p>
-<blockquote>
-<p>&quot;Can we show that the evidence history was not silently rewritten after the fact?&quot;</p>
-</blockquote>
-<p>Therefore the system deliberately combines three different evidence classes:</p>
-<pre><code class="language-text">Forensic signal
-      +
-Cryptographic identity
-      +
-Tamper-evident history
-      =
-Verifiable attribution record
-</code></pre>
-<hr />
-<h1>22. Failure handling</h1>
-<p>TraceSeal prefers explicit failure over silent attribution.</p>
-<p>Examples:</p>
-<p>| Condition | Expected behavior |
-|---|---|
-| AES-GCM authentication fails | Decryption request fails; caller is told to redistribute after key rotation if applicable |
-| Ledger quorum not reached | Watermarked output is not released |
-| No candidate above threshold | <code>UNATTRIBUTED</code> |
-| Best candidate but ambiguous runner-up | <code>UNATTRIBUTED</code> |
-| PN commitment mismatch | Candidate/session is skipped |
-| No valid escrow path | Candidate cannot be re-derived |
-| Missing reference render | Document is skipped for tracing |
-| Corrupted ledger replica | Verification reports failure; healthy replica can be used for demo healing |
-| Forged checkpoint | Rejected when fewer than 2 valid authority signatures exist |</p>
-<hr />
-<h1>23. Demonstration flow for a new user</h1>
-<p>The quickest way to understand the system is the following scenario.</p>
-<h3>A. Enroll A, B and C</h3>
-<p>Three recipients receive real PQ keypairs.</p>
-<h3>B. Publish one classified PDF</h3>
-<p>Only one AES ciphertext is created.</p>
-<h3>C. Distribute to B</h3>
-<p>B gets the ML-KEM envelope required to recover the shared document key.</p>
-<h3>D. B decrypts twice</h3>
-<p>The output looks the same to a human, but the sessions have different fingerprints.</p>
-<h3>E. Leak one copy</h3>
-<p>Re-save or recompress it using JPEG-30.</p>
-<h3>F. Run the tracer</h3>
-<p>The tracer finds B's session above the threshold, verifies the recipient's signature and checks the ledger evidence.</p>
-<h3>G. Try a weak capture</h3>
-<p>Run the screenshot proxy. The system should prefer <code>UNATTRIBUTED</code> when the watermark evidence is insufficient.</p>
-<h3>H. Attack the ledger</h3>
-<p>Delete or edit a row. The chain should fail and the UI should show divergence.</p>
-<h3>I. Heal the node</h3>
-<p>The corrupted replica can be rebuilt from a healthy donor in the prototype.</p>
-<p>This sequence demonstrates the entire project without requiring the user to understand every primitive first.</p>
-<hr />
-<h1>24. Production roadmap</h1>
-<p>The current prototype is intentionally narrower than a production secure-document platform.</p>
-<p>Planned hardening areas include:</p>
-<ol>
-<li><strong>Native trusted viewer</strong> — Rust/C++ implementation, stronger memory handling and a narrower attack surface.</li>
-<li><strong>Hardware-backed keys / HSM</strong> — especially recipient keys and escrow authority keys.</li>
-<li><strong>Stronger authority topology</strong> — move beyond a single-process 2-of-3 custody model.</li>
-<li><strong>Advanced screenshot recovery</strong> — affine/Fourier-Mellin alignment.</li>
-<li><strong>Collusion-resistant fingerprinting</strong> — Tardos-style codes.</li>
-<li><strong>Print-scan support</strong> — registration and geometric re-synchronization.</li>
-<li><strong>DRM/browser integration</strong> — watermark during controlled enterprise rendering.</li>
-<li><strong>More attack chains</strong> — multi-hop corruption, cropping and redaction testing.</li>
-<li><strong>Real persistent database / distributed deployment</strong> — where required by production deployment constraints.</li>
-</ol>
-<p>These are production extensions; they should not be confused with capabilities already implemented in the local prototype.</p>
-<hr />
-<h1>25. Security model in one page</h1>
-<pre><code class="language-text">                 TRUSTED AUTHORITY
-                        │
-       ┌────────────────┼──────────────────┐
-       │                │                  │
-    Identity         Escrow             Ledger
-       │                │                  │
-   recipient pk     ss_i shares       chain + Merkle
-       │                │                  │
-       └────────────────┼──────────────────┘
-                        │
-                        ▼
-                 RECIPIENT CLIENT
-                        │
-                  ML-KEM decaps
-                        │
-                   ss_i memory
-                        │
-                session-specific PN
-                        │
-                   DCT watermark
-                        │
-                  ML-DSA attestation
-                        │
-                  Ledger quorum ACK
-                        │
-                  Viewable PDF copy
+  <section id="trouble">
+    <h2>Troubleshooting</h2>
+    <div class="panel"><table class="t">
+      <thead><tr><th>You see</th><th>Why</th><th>Do this</th></tr></thead>
+      <tbody>
+        <tr><td>"Your keys are locked on this station"</td><td>The station restarted or the session expired; unlocked keys live only in memory.</td><td>Officer signs out and signs in again.</td></tr>
+        <tr><td>"Approved before the station restarted"</td><td>Released escrow secrets live only in memory.</td><td>Both custodians approve again.</td></tr>
+        <tr><td>Trace button missing</td><td>Two different custodians have not both approved in this station run.</td><td>Complete both approval slots.</td></tr>
+        <tr><td>"That password does not unlock the custodian key"</td><td>Wrong password for that account.</td><td>Use that person's own password (see credentials).</td></tr>
+        <tr><td>Ledger shows WRITE BLOCKED</td><td>Fewer than two nodes answering.</td><td>Ledger screen: <em>Rejoin</em> the offline node, or <em>Restart</em> a killed one.</td></tr>
+        <tr><td>"Kill process" says the ledger is embedded</td><td>Station started without distributed mode.</td><td>Start with <code>TRACESEAL_LEDGER=distributed</code>.</td></tr>
+        <tr><td>Officer sign-in: "no keys yet"</td><td>Keys were never issued.</td><td>Authority → Officers → <em>Issue keys</em> with a keystore password, or run the seed script.</td></tr>
+        <tr><td>Garbled text or crashes on Windows</td><td>Python not in UTF-8 mode.</td><td>Set <code>PYTHONUTF8=1</code> before starting.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
 
-LEAK
-  │
-  ▼
-DCT extraction
-  │
-  ▼
-Candidate ranking
-  │
-  ├── weak / ambiguous ───────► UNATTRIBUTED
-  │
-  ▼
-Cryptographic verification
-  │
-  ▼
-Ledger / Merkle verification
-  │
-  ▼
-Verifiable attribution report
-</code></pre>
-<hr />
-<h1>26. Glossary</h1>
-<p><strong>DEK</strong> — Data Encryption Key used by AES-256-GCM for the document content.</p>
-<p><strong>ML-KEM</strong> — NIST post-quantum key encapsulation mechanism used to deliver keying material per recipient.</p>
-<p><strong>ML-DSA</strong> — NIST post-quantum digital signature scheme used for recipient attestations and authority checkpoint signatures.</p>
-<p><strong>PN</strong> — Pseudorandom watermark pattern derived from recipient-specific KEM state and the session.</p>
-<p><strong>PN commitment</strong> — SHA-256 digest of a PN used to bind the session to a recorded ledger value without storing the raw PN.</p>
-<p><strong>Escrow</strong> — Threshold-controlled authority storage of the KEM shared secret needed to reconstruct watermark patterns during forensic tracing.</p>
-<p><strong>Render gate</strong> — The rule that the watermarked output is not released until the signed attestation receives a ledger quorum acknowledgement.</p>
-<p><strong>z-score</strong> — Normalized detector score measured relative to the wrong-PN null distribution.</p>
-<p><strong>Merkle checkpoint</strong> — Cryptographic commitment to a prefix of the ledger that can later be independently verified.</p>
-<p><strong>Quorum</strong> — The minimum number of ledger replicas required to accept an append; current prototype uses 2 of 3.</p>
-<p><strong>UNATTRIBUTED</strong> — Explicit result used when the evidence is too weak or ambiguous to support attribution.</p>
-<hr />
-<h1>27. Developer extension points</h1>
-<p>The project is intentionally organized around four core modules:</p>
-<h3><code>app/core/crypto.py</code></h3>
-<p>Add or modify:</p>
-<ul>
-<li>key lifecycle</li>
-<li>PQ cryptographic operations</li>
-<li>HKDF derivation</li>
-<li>attestation formats</li>
-<li>Shamir escrow</li>
-<li>future HSM integration</li>
-</ul>
-<h3><code>app/core/watermark.py</code></h3>
-<p>Add or modify:</p>
-<ul>
-<li>watermark embedding strength</li>
-<li>DCT geometry</li>
-<li>additional transformations</li>
-<li>affine synchronization</li>
-<li>stronger fingerprint coding</li>
-<li>robustness benchmarks</li>
-</ul>
-<h3><code>app/core/ledger.py</code></h3>
-<p>Add or modify:</p>
-<ul>
-<li>persistent database backend</li>
-<li>distributed deployment</li>
-<li>checkpoint policy</li>
-<li>additional recovery mechanisms</li>
-<li>external trust anchors</li>
-</ul>
-<h3><code>app/core/service.py</code></h3>
-<p>Add or modify:</p>
-<ul>
-<li>workflow rules</li>
-<li>authorization</li>
-<li>document policy</li>
-<li>tracing cases</li>
-<li>evidence reports</li>
-<li>revocation behavior</li>
-<li>integration of new security layers</li>
-</ul>
-<h3><code>app/server.py</code></h3>
-<p>Add or modify:</p>
-<ul>
-<li>authentication</li>
-<li>RBAC</li>
-<li>production API validation</li>
-<li>HTTPS deployment</li>
-<li>case-management endpoints</li>
-</ul>
-<h3><code>app/static/index.html</code></h3>
-<p>Add or modify:</p>
-<ul>
-<li>operator workflows</li>
-<li>forensic report UI</li>
-<li>visual watermark evidence</li>
-<li>case management</li>
-<li>user-facing documentation link</li>
-</ul>
-<hr />
-<h1>28. Important prototype security caveats</h1>
-<p>The current server is a <strong>local demonstration service</strong>, not a production internet-facing service.</p>
-<p>At present it does not provide a full production identity/access-control system around the FastAPI endpoints. Do not expose this application directly to an untrusted network.</p>
-<p>The prototype's strongest security claims are about the <strong>cryptographic and forensic mechanisms themselves</strong> under the stated trust assumptions. Production deployment requires secure key custody, client hardening, authenticated operators, network controls and separated authority infrastructure.</p>
-<hr />
-<h1>29. Recommended landing-page documentation link</h1>
-<p>The current FastAPI application already owns the conventional <code>/docs</code> route for Swagger/OpenAPI documentation unless that route is disabled or renamed.</p>
-<p>For a human-oriented TraceSeal guide, use a separate route such as:</p>
-<pre><code class="language-text">/guide
-</code></pre>
-<p>or:</p>
-<pre><code class="language-text">/documentation
-</code></pre>
-<p>A landing-page button can therefore use:</p>
-<pre><code class="language-html">&lt;a href=&quot;/guide&quot; class=&quot;docs-button&quot;&gt;Documentation&lt;/a&gt;
-</code></pre>
-<p>For the current static implementation, the simplest arrangement is to serve the generated HTML guide as a static file and link the button to it.</p>
-<hr />
-<h1>30. Final mental model</h1>
-<p>A new developer only needs to remember this:</p>
-<pre><code class="language-text">CRYPTO
-  AES encrypts the document.
-  ML-KEM delivers the DEK per recipient.
-  ML-DSA signs the decryption event.
+  <section id="production">
+    <h2>Before real use</h2>
+    <ol>
+      <li>Change every development password (Authority console → <em>My password</em>; each custodian changes their own).</li>
+      <li>Start with <code>TRACESEAL_DEMO=0</code>: tamper, kill and leak-simulation endpoints return 403 and quick sign-ins disappear from the Lab.</li>
+      <li>Set <code>TRACESEAL_VAULT_PASSPHRASE</code> so the station vault key that seals documents at rest is itself sealed.</li>
+      <li>Run the three ledger nodes on separate hosts (only <code>--dir</code> and <code>--port</code> change) and move custodian keys to separate hardware.</li>
+      <li>Replace the demo accounts with your identity provider; keep separate people as the three custodians.</li>
+    </ol>
+  </section>
 
-WATERMARK
-  session ID + KEM state → PN
-  PN → DCT fingerprint in rendered pages.
+  <section id="reference">
+    <h2>Technical reference</h2>
+    <p>The full design is in <code>ARCHITECTURE_V4.0.md</code>; the verification commands are in <code>README.md</code>. The routes each screen uses:</p>
+    <div class="panel" style="margin-top:12px"><table class="t">
+      <thead><tr><th>Route</th><th>Used by</th><th>Needs</th></tr></thead>
+      <tbody>
+        <tr><td class="data">POST /api/officer/login</td><td>Officer sign-in; unlocks the keystore in memory</td><td>Navy ID + keystore password</td></tr>
+        <tr><td class="data">POST /api/officer/send</td><td>New dispatch</td><td>Officer token</td></tr>
+        <tr><td class="data">POST /api/officer/decrypt</td><td>Open document (render gate)</td><td>Officer token, unlocked keys</td></tr>
+        <tr><td class="data">GET /api/officer/view/{copy}/{page}.png</td><td>View-only reader</td><td>The owning officer's token</td></tr>
+        <tr><td class="data">POST /api/officer/logout</td><td>Sign out; locks the keystore</td><td>Officer token</td></tr>
+        <tr><td class="data">POST /api/login</td><td>Authority and Lab sign-in</td><td>Username + password</td></tr>
+        <tr><td class="data">POST /api/officers · /api/enroll</td><td>Create officer · issue keys</td><td>Authority token</td></tr>
+        <tr><td class="data">POST /api/case/create · /api/case/evidence</td><td>Open investigation · file evidence</td><td>Authority token</td></tr>
+        <tr><td class="data">POST /api/escrow/request · /api/escrow/approve</td><td>Two-custodian approval</td><td>Each custodian's token + own password</td></tr>
+        <tr><td class="data">POST /api/case/trace</td><td>Trace</td><td>Live two-custodian release</td></tr>
+        <tr><td class="data">GET /api/case/report/pdf · /json</td><td>Report and evidence bundle</td><td>Authority token</td></tr>
+        <tr><td class="data">GET /api/ledger/health · /api/rows</td><td>Ledger screen</td><td>Signed-in token</td></tr>
+        <tr><td class="data">POST /api/account/password</td><td>Change password (re-seals keys)</td><td>Token + current password</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</main>
+</div>
 
-LEDGER
-  event → hash chain → Merkle checkpoint → authority signatures.
+<script src="/static/ts/chart.js"></script>
+<script>
+(function () {
+  "use strict";
+  const { $, esc, icon } = TS;
+  $("#mk").innerHTML = TS.mark(26);
+  $("#mk2").innerHTML = TS.mark(40);
+  $("#pdfBtn").innerHTML = icon("download") + "Save as PDF";
+  $("#cover").insertAdjacentHTML("afterbegin", TS.harbour({ seed: 26, soundings: 55, compass: { x: 0.86, y: 0.72, r: 0.1 } }));
 
-TRACE
-  leaked PDF → DCT extraction → statistical score → threshold.
-
-PROOF
-  matching watermark
-       + recipient signature
-       + station receipt
-       + escrow audit
-       + ledger chain / checkpoint
-       = verifiable attribution record.
-</code></pre>
-<p>That is the complete TraceSeal implementation model.</p>
-</main></div><div class="footer">TraceSeal documentation generated from the uploaded repository's README, ARCHITECTURE_V3.1.md, source modules and demo scripts. Runtime claims in this guide follow the current code where it differs from narrative architecture text.</div></div></body></html>
+  // [id, image, title, do[], say, proves]
+  const S = [
+    ["s1", "01-overview", "Open the overview", ["Open http://127.0.0.1:8000.", "Point at the live strip: three lit ledger nodes, chain verified."],
+      "One document. A different invisible mark every time it is opened.", "The station is up and the ledger is healthy, read live from the running system."],
+    ["s2", "02-authority-signin", "Sign in as the Forensic Authority", ["Click Forensic Authority.", "Sign in as authority_head / authority_head_pass (the development accounts are behind Show development accounts)."],
+      "The authority manages identities and investigations. It cannot read anyone's keys on its own.", "Role-separated console; the password opens this console only."],
+    ["s3", "03-officers", "Show the officers", ["Open Officers in the left rail.", "Point at status, 365-day validity and issued keys.", "Optional: create an officer live and issue keys with a keystore password."],
+      "Every officer has their own post-quantum keys, sealed under their own password.", "Identity lifecycle: create, issue keys, renew, revoke, with history kept."],
+    ["s4", "04-officer-signin", "Officer A signs in", ["In a second window open /officer.", "Sign in as IN04471 / anchor-4471 (Arjun Mehta)."],
+      "Signing in unlocks Arjun's own keys, only in memory, only for this session.", "Officer keys are never stored unsealed."],
+    ["s5", "05-dispatch", "Send the brief", ["Click New dispatch.", "Choose demo/out/Op_Sagar_Kavach_brief.pdf, or any PDF of your own (up to 40 pages) or an image (PNG, JPEG, WebP; it is sent as a one-page document).", "Tick Kavya Iyer and Rohan Das, then Seal and send."],
+      "One encrypted file for both of them; each gets their own sealed key.", "AES-256-GCM content, one ML-KEM-768 wrap per recipient."],
+    ["s6", "07-inbox", "Officer B receives it", ["In a third window, sign in as IN05102 / anchor-5102 (Kavya Iyer).", "Click the brief in Received."],
+      "Kavya sees who sent it and nothing about the other recipients.", "Recipient privacy in the inbox."],
+    ["s7", "08-opening", "Open the document", ["Click Open document and narrate the five waypoints: Unlock, Mark, Sign, Record, Open."],
+      "No pixel appears until two of the three ledger nodes have recorded this opening.", "The render gate: sign first, record second, release last."],
+    ["s8", "09-reader", "Read the copy, reveal the mark", ["Scroll the view-only reader: her name is veiled across every page.", "Click Reveal illustration to show the session's mark (an illustration; the real mark is invisible)."],
+      "This copy is unique to Kavya and to this opening.", "Per-officer, per-session watermark; view-only copy that only its owner can load."],
+    ["s9", "10-simulate-leak", "A copy leaks: open an investigation", ["Back in the Authority window, Investigations → Open investigation (e.g. Screenshot posted to a messaging group).", "Evidence → File the leaked copy: drop the file, choose it, or copy a screenshot and press Ctrl+V. Several files can be filed at once.", "One-click demo: Simulate a leak (demo) → Kavya's copy → Screen capture of the reader → Create leaked copy.", "Live alternative: on Kavya's screen press Win+Shift+S, send the capture to a phone, copy it from WhatsApp Web and press Ctrl+V in the case."],
+      "Kavya could not download or print the brief, so she took a screenshot of her screen, and it surfaced outside.", "Evidence is hashed on arrival and its chain of custody starts. PDFs and images are both accepted."],
+    ["s10", "11-approvals", "Two custodians approve", ["Request approval with a reason.", "Type your own password (authority_head_pass) → Approve. Point out the trace is still locked.", "Second slot: authority / authority_pass → Sign in and approve."],
+      "No single person can unlock the escrow. Two custodians, two passwords.", "Shamir 2-of-3; each share sealed to a different custodian; released only in memory."],
+    ["s11", "12-trace", "Run the trace", ["If several files were filed, pick the one to trace next to Run trace.", "Click Run trace. A screenshot takes about 10 to 20 seconds per document on the station: the tracer first finds which page it shows."],
+      "Every officer who opened this document is scored the same way against the leaked copy.", "The dashed line is the 6σ safety contour: nobody on the shaded side can be accused."],
+    ["s11b", "13-verdict", "Read the verdict", ["Read the title block: officer, session, score, margin.", "Walk down the proof chain, then download the Report PDF."],
+      "Kavya's opening is identified, with every proof layer checked.", "Attribution needs score, margin and a valid signature, commitment, ledger, receipt and checkpoint."],
+    ["s12", "14-unattributed", "The honest negative", ["Open a second investigation, simulate a leak of type Screenshot shrunk to half size, approve with both custodians, trace."],
+      "Shrinking a capture to half size destroys the evidence. The system says so instead of guessing.", "UNATTRIBUTED is a first-class outcome: no false accusations."],
+    ["s13", "15-ledger", "Show the ledger", ["Open Ledger: three lights, entries, verified chains.", "Take a node offline: writes continue on two. Rejoin it.", "Optional (distributed mode): Kill process, then Restart; the node heals from the majority."],
+      "Losing one node changes nothing; tampering with one is caught and repaired from the other two.", "Majority-agreed appends, node-signed checkpoints, heal from the majority."],
+    ["s14", "16-lab", "For engineers: the Forensic Lab", ["Open /lab as admin / admin_pass.", "Show the attack matrix, the tamper drills and the raw ledger feed."],
+      "Every claim on the previous screens can be re-run here.", "The measurable evidence behind the demo."],
+  ];
+  $("#track").innerHTML = S.map((s, i) =>
+    '<article class="step" id="' + s[0] + '"><span class="buoy">' + (i + 1) + '</span><div><h3>' + esc(s[2]) + "</h3>" +
+    '<figure' + (/11-approvals|12-trace|13-verdict|14-unattributed/.test(s[1]) ? ' class="narrow"' : "") + '><img src="/static/guide/' + s[1] + '.jpg" alt="' + esc(s[2]) + '" loading="eager"/></figure>' +
+    '<div class="grid3"><div><b>Do</b><ol>' + s[3].map((d) => "<li>" + esc(d) + "</li>").join("") + "</ol></div>" +
+    '<div><b>Say</b><p class="say">' + esc(s[4]) + '</p></div><div><b>It proves</b><p>' + esc(s[5]) + "</p></div></div></div></article>").join("");
+})();
+</script>
+</body>
+</html>

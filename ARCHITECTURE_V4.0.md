@@ -2,13 +2,11 @@
 
 ### SIH 2026 · SIH26237 · Ministry of Defence (Indian Navy, WESEE)
 
-**v4.0 is a new document, not an edit of v3.1.** v3.1 remains the
-authoritative reference for the cryptographic and forensic core (PQC
-envelope, watermark engine, tracer, ledger protocol, benchmarks) — NONE of
-that changed. v4.0 specifies the application layer built around it per
-PROMPT_SIH: Navy officer workflow, recipient-owned keys, genuinely
-distributed local DLT, explicit threat model. Where v4.0 and v3.1 overlap,
-v4.0 governs the app; v3.1 governs the math.
+This is the single authoritative design document: the cryptographic and
+forensic core (post-quantum envelope, custodian escrow, watermark engine
+TS-WM2, tracer, ledger protocol) and the application layer around it (Navy
+officer workflow, recipient-owned keys, distributed local ledger, threat
+model). The operator walkthrough is served in the app at /guide.
 
 Status language: IMPLEMENTED = in repo, tested, demoable. ROADMAP = named
 future work, never claimed as done.
@@ -72,10 +70,11 @@ z-scores, or ledger internals.
 
 ## 8. Cryptographic architecture
 
-Unchanged from v3.1: AES-256-GCM content, ML-KEM-768 per-recipient envelope,
-ML-KEM-sealed DEK at rest, HKDF session PNs, Shamir 2-of-3 escrow (+DEK-seal
-recovery shares), canonical 90B attestations, ML-DSA-65 everywhere, station
-receipts (payload v2). Real kyber-py/dilithium-py — no simulation, no RSA,
+AES-256-GCM content, ML-KEM-768 per-recipient envelope, DEK sealed at rest
+under the station vault key, HKDF session PNs, Shamir 2-of-3 escrow sealed per
+custodian (+DEK-seal recovery shares), canonical 90B attestations, ML-DSA-65
+for attestations, custodian approvals, node checkpoints and station receipts
+(payload v2). Real kyber-py/dilithium-py — no simulation, no RSA,
 no X25519, no cloud KMS.
 
 ## 9. Watermark derivation
@@ -144,7 +143,17 @@ Watermark engine TS-WM2: SHAKE-256-expanded non-repeating pattern, secret
 coefficient-pair selection per block, additive and capped embedding on glyph
 edges only (plain background bit-identical). Tracer: leak aligned once per page
 (±2 px) before any candidate is scored, exact null model, T = 6σ + 2σ margin,
-crop recovery (NCC relocate), screenshot/heavy-shift honest UNATTRIBUTED.
+crop recovery (NCC relocate), screen-capture relocation for image leaks
+(masked-NCC page and scale search, patch-fitted scale + offset, uncovered
+pixels neutral; the reader displays pages 1:1 on the 150-dpi grid), shrunk
+capture/heavy-shift/phone photo honest UNATTRIBUTED.
+Page matching: a PDF with the document's page count maps page to page; an
+image or a PDF with another page count is located page by page among every
+document's pages (app/core/relocate.py), only the pages found are scored under
+their real page index, and a document the leak does not show is skipped
+before any escrowed secret is derived. Intake (app/core/intake.py): dispatch
+accepts a PDF (≤40 pages, ≤25 MB) or an image placed on a one-page PDF;
+evidence accepts PDF/PNG/JPEG/WebP by drop, picker or paste.
 Gating: case → evidence → two-custodian release → trace; every trace path
 refuses without a live release. Trace
 STARTED/COMPLETED rows bracket every run.
@@ -166,8 +175,8 @@ binaries on separate hardware.
 
 ## 17. Threat model
 
-Covered: forwarded/recompressed leaks (attributed); shift/screenshot
-(unattributed by design); denial (non-repudiable sig); withheld attestation
+Covered: forwarded/recompressed leaks and screen captures of the reader
+(attributed); shift/shrunk capture/phone photo (unattributed by design); denial (non-repudiable sig); withheld attestation
 (render gate); framing (needs KEM break or 2-of-3 collusion); single-node
 tamper (caught at exact row, quorum heals); forged checkpoint (1/2 reject);
 replay (fresh session_ids + detection API); re-enroll key rotation (stale

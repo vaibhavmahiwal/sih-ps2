@@ -145,3 +145,36 @@ def test_legacy_plaintext_escrow_is_migrated(tmp_path):
     assert '"data"' not in a.escrow["D1||B"]["sealed"]
     from helpers import dev_release
     assert dev_release(a).get("B", "D1")[0] == ss
+
+
+def test_concurrent_reads_do_not_lose_an_approval(tmp_path, iso):
+    """Server endpoints run on a thread pool. A read that reloads the store
+    while an approval is mid-way (unsealing, signing, ledger append) used to
+    swap the dict under it, and the approval was saved away."""
+    import threading
+    import time as _t
+
+    class SlowLedger:
+        def append(self, *a, **k):
+            _t.sleep(0.3)  # widen the window a real ledger append leaves open
+            return {"ack": True}
+    auth = Authority()
+    auth.escrow_ss("B", secrets.token_bytes(32), b"ek", None, "D1")
+    board = EscrowBoard(auth, SlowLedger(), path=str(tmp_path / "escrow.json"))
+    r = board.request("C1", "B", "D1", "investigator", "x")
+    stop = threading.Event()
+
+    def reader():
+        while not stop.is_set():
+            board.view()
+    t = threading.Thread(target=reader)
+    t.start()
+    try:
+        board.approve(r["request_id"], "authority", PW["authority"])
+        board.approve(r["request_id"], "authority_head", PW["authority_head"])
+    finally:
+        stop.set()
+        t.join()
+    rec = board.view(r["request_id"])
+    assert [a["user"] for a in rec["approvals"]] == ["authority", "authority_head"]
+    assert rec["release_live"]

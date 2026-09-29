@@ -535,6 +535,19 @@ class TraceSealSystem:
             if not meta:
                 continue
             doc_hash = bytes.fromhex(meta["doc_hash"])
+            try:
+                refs = [_load_ref(os.path.join(self.docs_dir, f"{did}.ref.{i}.png"))
+                        for i in range(meta["pages"])]
+            except Exception:
+                skipped_docs.append(f"{did}:no-ref")
+                continue
+            # which pages of this document the leak shows; a document that is
+            # not in the leak is skipped before any escrowed secret is touched
+            got = leak_to_pages(pdf_bytes, refs)
+            if got is None:
+                skipped_docs.append(f"{did}:not-in-leak")
+                continue
+            page_idx, leak_pages, geometry = got
             candidates = {}
             recovery_ready = set()
             for (d, rid), sess in self.sessions.items():
@@ -568,21 +581,20 @@ class TraceSealSystem:
                     candidates[rid] = pns
             if not candidates:
                 continue
-            try:
-                refs = [_load_ref(os.path.join(self.docs_dir, f"{did}.ref.{i}.png"))
-                        for i in range(meta["pages"])]
-            except Exception:
-                skipped_docs.append(f"{did}:no-ref")
-                continue
-            leak_pages = [_load_leak(pdf_bytes, r, i) for i, r in enumerate(refs)]
-            result = Tracer(refs).trace(leak_pages, candidates)
+            result = Tracer([refs[i] for i in page_idx], page_indices=page_idx).trace(
+                leak_pages, candidates)
             result["doc_id"] = did
+            if geometry:
+                result["capture_geometry"] = geometry
             if best is None or (result.get("best") and best.get("best") and
                                 result["best"]["z"] > best["best"]["z"]):
                 best = result
         if best is None:
-            return {"verdict": "UNATTRIBUTED", "why": "no enrolled sessions for this document",
-                    "threshold": 6.0, "skipped": skipped_docs}
+            missing = [d for d in skipped_docs if d.endswith(":not-in-leak")]
+            why = ("the leaked file does not show a page of any document on this station"
+                   if missing and len(missing) == len([d for d in doc_ids if d in self.documents])
+                   else "no enrolled sessions for this document")
+            return {"verdict": "UNATTRIBUTED", "why": why, "threshold": 6.0, "skipped": skipped_docs}
 
         # checkpoint coverage (improvement #2): seal a fresh 2-of-3 checkpoint
         # if the newest attestation predates coverage, so a live trace always
@@ -658,7 +670,7 @@ class TraceSealSystem:
                             int(rr["appended_at_ref"] * 1000), rr["seq"])
                         ok = self.ledger.verify_receipt(binds, rr.get("sigs", []))
                         receipt_ok = ok >= 2
-                        receipt_why = f"{ok}/2 node sigs valid"
+                        receipt_why = f"{ok} of 3 ledger nodes co-signed (2 required)"
                     except Exception as e:
                         receipt_why = f"receipt verify error: {e!r}"[:120]
             # checkpoint + merkle coverage for the attestation seq
@@ -707,7 +719,7 @@ class TraceSealSystem:
         return {"case_id": case_id, **best, "proof_chain": proof}
 
     # ------------------------------------------------------------ attack lab
-    def simulate_leak(self, src_path: str, attack: str) -> str:
+    def simulate_leak(self, src_path: str, attack: str, label: str = "") -> str:
         """Create a leaked artifact as a PDF container (jpeg30 / jpeg60 /
         screenshot / shift / clean). Keeping leaks as PDFs means the tracer
         re-renders them on the exact reference grid at 150 dpi — the realistic
@@ -720,6 +732,14 @@ class TraceSealSystem:
             pdf_bytes = f.read()
         src = fitz.open(stream=pdf_bytes, filetype="pdf")
         name = os.path.splitext(os.path.basename(src_path))[0]
+        if attack == "capture":
+            # a full-screen capture of the officer's reader (PNG), the leak an
+            # officer can actually make when export and print are disabled
+            from .capture import reader_screen_capture
+            out = os.path.join(self.leaks_dir, f"{name}_capture.png")
+            with open(out, "wb") as f:
+                f.write(reader_screen_capture(pdf_bytes, label or name.split("_")[0]))
+            return out
 
         def rebuild(arrs):
             outl = fitz.open()
@@ -836,6 +856,68 @@ def _ncc_locate(leak: "np.ndarray", ref: "np.ndarray", coarse: int = 16) -> tupl
             if score > best_score:
                 best_score, best = score, (cy, cx)
     return best
+
+
+def is_image(data: bytes) -> bool:
+    return (data[:8] == b"\x89PNG\r\n\x1a\n" or data[:3] == b"\xff\xd8\xff" or
+            (data[:4] == b"RIFF" and data[8:12] == b"WEBP"))
+
+
+def leak_to_pages(data: bytes, refs):
+    """Which pages of this document the leak shows, on the reference grid:
+    (page indices, one array per listed page, capture geometry or None), or
+    None when the leak shows no page of this document.
+
+    - A PDF with the document's page count (a forwarded or recompressed copy,
+      a crop): page i renders onto reference page i, crop recovery included.
+    - An image (a saved reader page, a screen capture, a forwarded JPEG), or
+      a PDF with a different page count (pages extracted, a capture saved as
+      PDF): every leaked page is located among the document's pages at its
+      display scale (relocate.py).
+    Only pages that appear are scored; a page that is not in the leak carries
+    no evidence either way, so leaving it out changes no statistic."""
+    from .relocate import relocate
+    if data.startswith(b"%PDF-"):
+        with fitz.open(stream=data, filetype="pdf") as d:
+            n = d.page_count
+        if n == len(refs):
+            return list(range(n)), [_load_leak(data, r, i) for i, r in enumerate(refs)], None
+        leaked = [render_page_gray(data, i, 150) for i in range(min(n, 40))]
+    elif is_image(data):
+        leaked = [np.asarray(PILImage.open(io.BytesIO(data)).convert("L"), dtype=np.float64)]
+    else:
+        return None
+    best, reports = {}, []
+    for n_seen, arr in enumerate(leaked, 1):
+        # a leak made from this document shows its pages from the start; if
+        # the first three leaked pages are none of them, it is another document
+        if n_seen > 3 and not best:
+            return None
+        hit = relocate(arr, refs)
+        if hit is None:
+            continue
+        placed, geo = hit
+        for k, page in placed.items():
+            agree = next(p["agreement"] for p in geo["placements"] if p["page"] == k)
+            if k not in best or agree > best[k][0]:
+                best[k] = (agree, page)
+        reports.extend(geo["placements"])
+    if not best:
+        return None
+    idx = sorted(best)
+    keep = {k: max((p for p in reports if p["page"] == k), key=lambda p: p["agreement"]) for k in idx}
+    return idx, [best[k][1] for k in idx], {"pages": idx, "placements": [keep[k] for k in idx]}
+
+
+def leak_pages_full(data: bytes, refs) -> list:
+    """One array per reference page (pages not in the leak = the clean
+    reference), for displays that show every page."""
+    full = [np.array(r, dtype=np.float64) for r in refs]
+    got = leak_to_pages(data, refs)
+    if got is not None:
+        for k, page in zip(got[0], got[1]):
+            full[k] = page
+    return full
 
 
 def _load_leak(data: bytes, ref, page_no: int = 0) -> "np.ndarray":

@@ -59,7 +59,8 @@ def test_enroll_writes_public_only(sys_tmp):
     assert not os.path.exists(os.path.join(cdir, "keys.json"))
     ks = json.load(open(os.path.join(cdir, "keystore.json")))
     assert set(ks) == {"pk", "ek", "sealed"}
-    assert "sk" not in json.dumps(ks) and "dk" not in json.dumps(ks["sealed"])
+    # the private keys exist only inside the sealed blob (AES-GCM ciphertext)
+    assert set(ks["sealed"]) == {"kdf", "salt", "nonce", "ct"}
 
 
 def test_migration_seals_or_retires_plaintext(sys_tmp, monkeypatch):

@@ -19,12 +19,14 @@ import time
 from dilithium_py.ml_dsa import ML_DSA_65
 
 from . import audit
+from .storelock import serialized
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REQ_FILE = os.path.join(ROOT, "storage", "escrow_requests.json")
 RELEASE_TTL = 8 * 3600  # released secrets are forgotten after a working day
 
 
+@serialized
 class EscrowBoard:
     """State machine per request: PENDING → APPROVED (2-of-3) | DENIED → RELEASED."""
 
