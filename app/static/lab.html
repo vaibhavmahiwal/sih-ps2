@@ -260,9 +260,10 @@
     <div class="row">
       <select id="copySel"></select>
       <select id="attack">
+        <option value="capture">Screen capture of the reader</option>
         <option value="jpeg30">JPEG-30 (re-compress)</option>
         <option value="jpeg60">JPEG-60 (re-compress)</option>
-        <option value="screenshot">Screenshot proxy (0.55×)</option>
+        <option value="screenshot">Shrunk screenshot (0.5×)</option>
         <option value="crop30">Cropped — 30% removed</option>
         <option value="crop50">Cropped — 50% removed</option>
         <option value="shift">Pixel shift (5,7)</option>
@@ -270,7 +271,7 @@
       </select>
     </div>
     <div class="row"><button class="primary" onclick="leak()">Create leaked artifact</button></div>
-    <div class="hint">Leaks stay PDF-container — rendered back on the exact reference grid, like a real forwarded file.</div>
+    <div class="hint">Screen capture = a PNG of the officer's reader (page 1:1, name stamp, app frame). The other leaks stay PDF containers, rendered back on the reference grid like a forwarded file.</div>
   </div>
   <div class="nextrow"><button class="next" onclick="showTab(5)">Next: Trace →</button></div>
 </section>

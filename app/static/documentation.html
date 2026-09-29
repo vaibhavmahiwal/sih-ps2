@@ -198,7 +198,7 @@ $env:PYTHONUTF8=1; .venv\Scripts\python demo\seed_demo.py 8000
       <dt>Can the watermark be removed?</dt>
       <dd>The pattern never repeats and sits in secret coefficient positions, so reading it from one copy is at chance level; a copy survives recompression and cropping. Heavy blind processing can defeat it on dense text pages at visible quality cost, and two recipients comparing copies is a known limit (collusion-resistant codes are roadmap).</dd>
       <dt>What about screenshots or phone photos?</dt>
-      <dd>They come back UNATTRIBUTED. The system never guesses: a name needs a score beyond 6σ with a 2σ margin and a valid proof chain.</dd>
+      <dd>A screenshot of the reader is traced: pages are shown one screen pixel per page pixel, and the tracer finds the page, and the document, inside the capture, even partly scrolled, sent as JPEG, or on a 125% display. A page extracted into its own PDF is found the same way. Even a crop showing only a few lines of text is traced; a clip with no text carries no mark, because plain background is never altered. A capture shrunk well below the reader's size, and a phone photo of the screen, come back UNATTRIBUTED. The system never guesses: a name needs a score beyond 6σ with a 2σ margin and a valid proof chain.</dd>
       <dt>Is this proof that the officer leaked it?</dt>
       <dd>It is a cryptographically verified association between the leaked copy's watermark and a decryption signed with that officer's key: evidence for a board of inquiry, not physical proof against a person.</dd>
     </dl>
@@ -277,7 +277,7 @@ $env:PYTHONUTF8=1; .venv\Scripts\python demo\seed_demo.py 8000
       "Every officer has their own post-quantum keys, sealed under their own password.", "Identity lifecycle: create, issue keys, renew, revoke, with history kept."],
     ["s4", "04-officer-signin", "Officer A signs in", ["In a second window open /officer.", "Sign in as IN04471 / anchor-4471 (Arjun Mehta)."],
       "Signing in unlocks Arjun's own keys, only in memory, only for this session.", "Officer keys are never stored unsealed."],
-    ["s5", "05-dispatch", "Send the brief", ["Click New dispatch.", "Choose demo/out/Op_Sagar_Kavach_brief.pdf.", "Tick Kavya Iyer and Rohan Das, then Seal and send."],
+    ["s5", "05-dispatch", "Send the brief", ["Click New dispatch.", "Choose demo/out/Op_Sagar_Kavach_brief.pdf, or any PDF of your own (up to 40 pages) or an image (PNG, JPEG, WebP; it is sent as a one-page document).", "Tick Kavya Iyer and Rohan Das, then Seal and send."],
       "One encrypted file for both of them; each gets their own sealed key.", "AES-256-GCM content, one ML-KEM-768 wrap per recipient."],
     ["s6", "07-inbox", "Officer B receives it", ["In a third window, sign in as IN05102 / anchor-5102 (Kavya Iyer).", "Click the brief in Received."],
       "Kavya sees who sent it and nothing about the other recipients.", "Recipient privacy in the inbox."],
@@ -285,16 +285,16 @@ $env:PYTHONUTF8=1; .venv\Scripts\python demo\seed_demo.py 8000
       "No pixel appears until two of the three ledger nodes have recorded this opening.", "The render gate: sign first, record second, release last."],
     ["s8", "09-reader", "Read the copy, reveal the mark", ["Scroll the view-only reader: her name is veiled across every page.", "Click Reveal illustration to show the session's mark (an illustration; the real mark is invisible)."],
       "This copy is unique to Kavya and to this opening.", "Per-officer, per-session watermark; view-only copy that only its owner can load."],
-    ["s9", "10-simulate-leak", "A copy leaks: open an investigation", ["Back in the Authority window, Investigations → Open investigation (e.g. Brief found on a public channel).", "Evidence → Simulate a leak (demo) → Kavya's copy → Recompressed (JPEG 30) → Create leaked copy."],
-      "Someone forwarded the brief, and it was recompressed on the way.", "Evidence is hashed and its chain of custody starts."],
+    ["s9", "10-simulate-leak", "A copy leaks: open an investigation", ["Back in the Authority window, Investigations → Open investigation (e.g. Screenshot posted to a messaging group).", "Evidence → File the leaked copy: drop the file, choose it, or copy a screenshot and press Ctrl+V. Several files can be filed at once.", "One-click demo: Simulate a leak (demo) → Kavya's copy → Screen capture of the reader → Create leaked copy.", "Live alternative: on Kavya's screen press Win+Shift+S, send the capture to a phone, copy it from WhatsApp Web and press Ctrl+V in the case."],
+      "Kavya could not download or print the brief, so she took a screenshot of her screen, and it surfaced outside.", "Evidence is hashed on arrival and its chain of custody starts. PDFs and images are both accepted."],
     ["s10", "11-approvals", "Two custodians approve", ["Request approval with a reason.", "Type your own password (authority_head_pass) → Approve. Point out the trace is still locked.", "Second slot: authority / authority_pass → Sign in and approve."],
       "No single person can unlock the escrow. Two custodians, two passwords.", "Shamir 2-of-3; each share sealed to a different custodian; released only in memory."],
-    ["s11", "12-trace", "Run the trace", ["Click Run trace. It takes a few seconds."],
+    ["s11", "12-trace", "Run the trace", ["If several files were filed, pick the one to trace next to Run trace.", "Click Run trace. A screenshot takes about 10 to 20 seconds per document on the station: the tracer first finds which page it shows."],
       "Every officer who opened this document is scored the same way against the leaked copy.", "The dashed line is the 6σ safety contour: nobody on the shaded side can be accused."],
     ["s11b", "13-verdict", "Read the verdict", ["Read the title block: officer, session, score, margin.", "Walk down the proof chain, then download the Report PDF."],
       "Kavya's opening is identified, with every proof layer checked.", "Attribution needs score, margin and a valid signature, commitment, ledger, receipt and checkpoint."],
-    ["s12", "14-unattributed", "The honest negative", ["Open a second investigation, simulate a Screenshot leak, approve with both custodians, trace."],
-      "A screenshot destroys the evidence. The system says so instead of guessing.", "UNATTRIBUTED is a first-class outcome: no false accusations."],
+    ["s12", "14-unattributed", "The honest negative", ["Open a second investigation, simulate a leak of type Screenshot shrunk to half size, approve with both custodians, trace."],
+      "Shrinking a capture to half size destroys the evidence. The system says so instead of guessing.", "UNATTRIBUTED is a first-class outcome: no false accusations."],
     ["s13", "15-ledger", "Show the ledger", ["Open Ledger: three lights, entries, verified chains.", "Take a node offline: writes continue on two. Rejoin it.", "Optional (distributed mode): Kill process, then Restart; the node heals from the majority."],
       "Losing one node changes nothing; tampering with one is caught and repaired from the other two.", "Majority-agreed appends, node-signed checkpoints, heal from the majority."],
     ["s14", "16-lab", "For engineers: the Forensic Lab", ["Open /lab as admin / admin_pass.", "Show the attack matrix, the tamper drills and the raw ledger feed."],

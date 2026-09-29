@@ -77,10 +77,13 @@ AUTHORITY: leak → case → 2 custodians approve with their own passwords
 | Render gate | no pixels leave before the ledger acknowledges the signed attestation |
 | Officer lifecycle | 365-day expiry, renew/revoke as new events; history never rewritten |
 | Policy engine | classification/recipients/window/session caps enforced at decrypt; export gated |
+| Dispatch intake | any PDF up to 40 pages and 25 MB, or an image (PNG/JPEG/WebP) placed on a one-page PDF; password-protected or unreadable files are refused with a reason |
+| Evidence intake | drop, choose or paste (Ctrl+V) PDFs and images, several at once; each is SHA-256 hashed with its own chain of custody; the server checks the file type; the investigator picks which file to trace |
+| Page matching | a leak is scored only on the pages it shows: an image or a PDF with a different page count is located page by page among every document's pages; documents the leak does not show are skipped before any escrowed secret is used |
 
 Measured on the 2-page demo brief (20 random sessions each):
 JPEG quality 30 → z min 27 / median 28 (threshold 6); crop 50 % → z ≈ 83;
-screenshot 1080p → max z 3 (UNATTRIBUTED, as intended); worst wrong session
+screenshot shrunk to half size → max z 3 (UNATTRIBUTED, as intended); worst wrong session
 over 2,000 trials → z 3.5. A single-copy estimate-and-subtract attack, even
 with the secret pair positions handed to the attacker, still leaves the
 copy ATTRIBUTED (`tests/test_watermark_hardening.py`).
@@ -117,8 +120,20 @@ Full architecture: `ARCHITECTURE_V4.0.md`.
   codes (Tardos) are roadmap. Blind attacks that wreck the mid-frequency band can defeat
   the mark on dense text pages at a visible quality cost (≈26–37 dB); sparse pages stay
   attributable.
-- Screenshots, phone photos, print-and-scan and JPEG quality 10 on dense pages come back
-  UNATTRIBUTED by design: no false accusations.
+- Screen captures of the reader are traced: the reader shows pages 1:1 on the tracer's
+  150-dpi grid, and the tracer finds the page inside the capture (`app/core/relocate.py`).
+  Measured on the demo brief (`tests/test_screenshot_trace.py`): page saved from the reader
+  z 48; full-screen PNG capture z 42; the same capture as JPEG 75 z 31; 125 % display
+  scaling z 16. A small crop is traced too: 15 % of a text page z 34, 5 % z 18, 2 % (a few
+  lines) z 13; a crop of the clean page accuses nobody. A clip with no text carries no mark:
+  plain background is left bit-identical by design. A capture shrunk below about 75 % of the reader's size (for example a
+  messaging app's "standard quality" resize of a large screenshot, ≈ 83 %, is marginal at
+  z 7–9) loses the mark.
+- Tracing an image or a partial PDF takes about 10–20 s per document on the station (page
+  search in pure NumPy); a forwarded full copy takes a few seconds.
+- Phone photos of the screen, print-and-scan and JPEG quality 10 on dense pages come back
+  UNATTRIBUTED by design: no false accusations. No invisible mark in this design survives
+  a camera.
 - Rasterization trade-off: marked pages are image-based (text selection lost).
 - kyber-py / dilithium-py are pure-Python reference implementations (not constant-time);
   production uses a validated, constant-time library or HSM.

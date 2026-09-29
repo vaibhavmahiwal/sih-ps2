@@ -143,7 +143,17 @@ Watermark engine TS-WM2: SHAKE-256-expanded non-repeating pattern, secret
 coefficient-pair selection per block, additive and capped embedding on glyph
 edges only (plain background bit-identical). Tracer: leak aligned once per page
 (±2 px) before any candidate is scored, exact null model, T = 6σ + 2σ margin,
-crop recovery (NCC relocate), screenshot/heavy-shift honest UNATTRIBUTED.
+crop recovery (NCC relocate), screen-capture relocation for image leaks
+(masked-NCC page and scale search, patch-fitted scale + offset, uncovered
+pixels neutral; the reader displays pages 1:1 on the 150-dpi grid), shrunk
+capture/heavy-shift/phone photo honest UNATTRIBUTED.
+Page matching: a PDF with the document's page count maps page to page; an
+image or a PDF with another page count is located page by page among every
+document's pages (app/core/relocate.py), only the pages found are scored under
+their real page index, and a document the leak does not show is skipped
+before any escrowed secret is derived. Intake (app/core/intake.py): dispatch
+accepts a PDF (≤40 pages, ≤25 MB) or an image placed on a one-page PDF;
+evidence accepts PDF/PNG/JPEG/WebP by drop, picker or paste.
 Gating: case → evidence → two-custodian release → trace; every trace path
 refuses without a live release. Trace
 STARTED/COMPLETED rows bracket every run.
@@ -165,8 +175,8 @@ binaries on separate hardware.
 
 ## 17. Threat model
 
-Covered: forwarded/recompressed leaks (attributed); shift/screenshot
-(unattributed by design); denial (non-repudiable sig); withheld attestation
+Covered: forwarded/recompressed leaks and screen captures of the reader
+(attributed); shift/shrunk capture/phone photo (unattributed by design); denial (non-repudiable sig); withheld attestation
 (render gate); framing (needs KEM break or 2-of-3 collusion); single-node
 tamper (caught at exact row, quorum heals); forged checkpoint (1/2 reject);
 replay (fresh session_ids + detection API); re-enroll key rotation (stale
