@@ -169,6 +169,10 @@
       <div class="err" id="loginErr" role="alert"></div>
       <button class="btn primary lg" type="submit" id="loginBtn">Sign in</button>
     </form>
+    <div class="demo" id="quickLogin" hidden style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
+      <span class="muted">Judge quick login:</span>
+      <button type="button" class="btn primary sm" data-u="authority_head" data-p="authority_head_pass">Login as authority_head</button>
+    </div>
     <p class="demo" id="demoCreds" hidden>Demo mode is on. <button type="button" class="btn ghost sm" id="showCreds" aria-expanded="false">Show development accounts</button><span id="creds" hidden><br>Development accounts: <span class="data">authority_head</span> / <span class="data">authority_head_pass</span>; second approver <span class="data">authority</span> / <span class="data">authority_pass</span>.</span></p>
     <p class="demo"><a href="/">Back to overview</a></p>
   </div>
@@ -208,8 +212,10 @@
   $$("[data-i]").forEach((m) => (m.outerHTML = icon(m.dataset.i)));
   $("#gatePlate").insertAdjacentHTML("afterbegin", TS.harbour({ seed: 4411, soundings: 60, compass: { x: 0.62, y: 0.74, r: 0.085 } }));
   $("#signOut").innerHTML = icon("out") + '<span class="sr-only">Sign out</span>';
-  TS.get("/api/status").then((st) => { S.demo = !!st.demo_mode; $("#demoCreds").hidden = !S.demo; }).catch(() => {});
+  TS.get("/api/status").then((st) => { S.demo = !!st.demo_mode; $("#demoCreds").hidden = !S.demo; const q = $("#quickLogin"); if (q) { q.hidden = !S.demo; q.style.display = S.demo ? "flex" : "none"; } }).catch(() => {});
   $("#showCreds").addEventListener("click", (e) => { const on = $("#creds").hidden; $("#creds").hidden = !on; e.currentTarget.setAttribute("aria-expanded", on); e.currentTarget.textContent = on ? "Hide development accounts" : "Show development accounts"; });
+  const _ql = $("#quickLogin");
+  if (_ql) _ql.addEventListener("click", (e) => { const b = e.target.closest("[data-u]"); if (!b) return; $("#luser").value = b.dataset.u; $("#lpass").value = b.dataset.p || ""; $("#loginForm").requestSubmit(); });
 
   // ---------------------------------------------------------------- session
   const store = (t) => { try { t ? sessionStorage.setItem("ts.auth", t) : sessionStorage.removeItem("ts.auth"); } catch (_) {} };
